@@ -3018,21 +3018,46 @@ let mSel = 0, mShown = null;
 function renderMenu(force){
   const M = F && F.menu; if (!M){ $('#menu').innerHTML = ''; mShown = null; return; }
   if (!force && mShown === M.id) return;
-  if (mShown !== M.id) mSel = Math.max(0, M.options.findIndex(o => o.selected));
+  if (mShown !== M.id) mSel = Math.max(0, (M.options || []).findIndex(o => o.selected));
   mShown = M.id;
   const eng = curEngine();
-  const text = String(M.text || '').split('\n').filter(l => l.trim() !== M.title).join('\n').trim();
-  $('#menu').innerHTML = `<div class="qh"><h2>${esc(eng.shortLabel)} ASKS</h2><span class="jp">確認</span><span class="q">${esc(M.title)}</span><span class="hd">ON SCREEN</span></div>
-    ${text ? `<div class="mtx">${esc(text)}</div>` : ''}
-    <div class="qopts">${M.options.map((o, k) => `<button class="qo${k === mSel ? ' on' : ''}" data-k="${k}"><span class="key">${k + 1}</span><span class="l">${esc(o.label)}</span></button>`).join('')}</div>
-    <div class="qd"><span class="dsc">Esc hides this here; ${esc(eng.label)} keeps waiting.</span><button class="btn" id="mGo">Choose ⏎</button></div>`;
-  $$('#menu .qo').forEach(b => { b.onclick = () => { mSel = +b.dataset.k; renderMenu(true); }; });
-  $('#mGo').onclick = submitMenu;
+  const rawText = String(M.text || '').split('\n').filter(l => l.trim() !== M.title).join('\n').trim();
+  const linkify = s => esc(s).replace(/\b(https?:\/\/[^\s<>"')]+)/g, '<a href="$1" target="_blank" rel="noopener" style="color:var(--cyan);text-decoration:underline">$1</a>');
+  const isMcp = /mcp/i.test(M.title || '') || /mcp/i.test(rawText) || (M.options || []).some(o => /authenticate|restart|disable/i.test(o.label));
+  const opts = M.options || [];
+  $('#menu').innerHTML = `<div class="qh"><h2>${esc(eng.shortLabel)} ${isMcp ? 'MCP' : 'MENU'}</h2><span class="jp">${isMcp ? '接続' : '確認'}</span><span class="q">${esc(M.title)}</span><span class="hd">ON SCREEN</span></div>
+    ${rawText ? `<div class="mtx">${linkify(rawText)}</div>` : ''}
+    ${opts.length ? `<div class="qopts">${opts.map((o, k) => `<button class="qo${k === mSel ? ' on' : ''}" data-k="${k}" title="Click to select · double-click to choose"><span class="key">${k + 1}</span><span class="l">${esc(o.label)}</span></button>`).join('')}</div>` : ''}
+    <div class="qd"><span class="dsc">${opts.length ? (M.horizontal ? '←/→ pick action · ⏎ select · Esc back' : '↑/↓ navigate · ⏎ select · Esc close') : 'Esc exits this dialog in the terminal.'}</span>
+      ${isMcp ? '<button class="btn" id="mMcp">+ Manage MCP</button>' : ''}
+      <button class="btn ghost" id="mEsc">Close (Esc)</button>
+      ${opts.length ? '<button class="btn" id="mGo">Choose ⏎</button>' : ''}</div>`;
+  $$('#menu .qo').forEach(b => {
+    b.onclick = () => { mSel = +b.dataset.k; renderMenu(true); };
+    b.ondblclick = () => { mSel = +b.dataset.k; submitMenu(); };
+  });
+  if ($('#mGo')) $('#mGo').onclick = submitMenu;
+  if ($('#mEsc')) $('#mEsc').onclick = closeMenuTerminal;
+  if ($('#mMcp')) $('#mMcp').onclick = async () => { await closeMenuTerminal(); openMcpModal(); };
+}
+async function closeMenuTerminal(){
+  const M = F && F.menu;
+  if (M) dismissed.add(M.id);
+  setState(HOME);
+  if (F && F.meta && F.meta.wrapped){
+    try { await act('menu', { n:'esc' }); } catch (e){}
+  }
 }
 async function submitMenu(){
   const M = F && F.menu; if (!M || !needLink()) return;
-  const o = M.options[mSel]; if (!o) return;
-  try { await act('menu', { n:o.n }); dismissed.add(M.id); setState(HOME); toast('Chosen · ' + o.label); } catch (e){ toast(e.message); }
+  const o = (M.options || [])[mSel]; if (!o) return;
+  try {
+    await act('menu', { n:o.n });
+    dismissed.add(M.id);
+    setState(HOME);
+    if (/authenticate|restart/i.test(o.label)) tfxStartMcpConnect({ name:TFX.lastMcpName || 'MCP', transport:'http', detail:o.label + ' · live handshake', running:false, minDur:6000 });
+    toast('Chosen · ' + o.label);
+  } catch (e){ toast(e.message); }
 }
 
 /* ---- end a session: the first click arms the button, the second ends it ---- */
@@ -3688,9 +3713,9 @@ document.addEventListener('keydown', e => {
     return;
   }
   if (state === 'menu' && F.menu){
-    const n = F.menu.options.length;
-    if (e.key === 'Escape'){ dismissed.add(F.menu.id); setState(HOME); return; }
-    if (inInput) return;
+    const n = (F.menu.options || []).length;
+    if (e.key === 'Escape'){ e.preventDefault(); closeMenuTerminal(); return; }
+    if (inInput || !n) return;
     if (e.key === 'Enter'){ e.preventDefault(); submitMenu(); return; }
     if (/^[1-9]$/.test(e.key) && +e.key <= n){ mSel = +e.key - 1; renderMenu(true); return; }
     if (['ArrowDown', 'ArrowUp', 'ArrowLeft', 'ArrowRight'].includes(e.key)){ e.preventDefault(); mSel = (mSel + (e.key === 'ArrowDown' || e.key === 'ArrowRight' ? 1 : -1) + n) % n; renderMenu(true); }

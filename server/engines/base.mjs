@@ -96,7 +96,7 @@ export function trimInput(i) {
 }
 
 export const KEYS = {
-  esc: '\x1b', enter: '\r', 'shift-tab': '\x1b[Z', tab: '\t', up: '\x1b[A', down: '\x1b[B', 'ctrl-c': '\x03',
+  esc: '\x1b', enter: '\r', 'shift-tab': '\x1b[Z', tab: '\t', up: '\x1b[A', down: '\x1b[B', right: '\x1b[C', left: '\x1b[D', 'ctrl-c': '\x03',
 };
 
 // Context injected when a prompt originates from the Terrain browser console

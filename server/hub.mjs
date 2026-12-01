@@ -521,12 +521,18 @@ class Session {
 
   async menu(n) {
     const d = this.dialog;
+    if (n === 'esc' || n === 'cancel') {
+      this.write(KEYS.esc);
+      return;
+    }
     if (!d) throw new Error('That menu has closed.');
     const k = d.options.findIndex(o => o.n === +n);
     if (k < 0) throw new Error('That option is gone.');
     if (d.numbered) return this.write(String(n));
     const cur = Math.max(0, d.options.findIndex(o => o.selected));
-    for (let i = 0; i < Math.abs(k - cur); i++) { this.write(k > cur ? KEYS.down : KEYS.up); await sleep(60); }
+    const fwd = d.horizontal ? KEYS.right : KEYS.down;
+    const back = d.horizontal ? KEYS.left : KEYS.up;
+    for (let i = 0; i < Math.abs(k - cur); i++) { this.write(k > cur ? fwd : back); await sleep(60); }
     await sleep(100);
     this.write('\r');
   }
@@ -664,7 +670,7 @@ class Session {
         const curQ = normQs[qIdx] || { question: '', header: 'Question', multiSelect: false, options: [] };
         return Object.assign({ id: p.id + ':' + qIdx, pendingId: p.id, activeIndex: qIdx, count: normQs.length, questions: normQs }, curQ);
       })() : null,
-      menu: !p && dlg ? { id: JSON.stringify([dlg.title, dlg.options.map(o => o.label)]), title: dlg.title, text: dlg.text, numbered: dlg.numbered, options: dlg.options } : null,
+      menu: !p && dlg ? { id: JSON.stringify([dlg.title, dlg.text, dlg.options.map(o => o.label)]), title: dlg.title, text: dlg.text, numbered: dlg.numbered, horizontal: !!dlg.horizontal, footer: dlg.footer || '', options: dlg.options } : null,
       queued: this.queue.filter(q => !q.hidden).map(q => ({ text: clip(q.text, 4000), at: q.at, ts: hms(q.at), origin: q.origin })),
       spinner: this.engineSpin !== undefined
         ? (this.engineSpin ? (this.spin ? Object.assign({}, this.spin, { since: this.engineSpin.since }) : this.engineSpin) : null)

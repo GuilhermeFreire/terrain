@@ -142,51 +142,143 @@ export class Screen {
     return null;
   }
 
-  // The dialog at the bottom of the screen, if one is open: numbered options or cursor-selected menu
+  // The dialog at the bottom of the screen, if one is open: numbered options, cursor-selected menu,
+  // horizontal action bar (e.g. Antigravity /mcp "[Restart] Disable Authenticate"), or esc-to-exit panel.
   dialog() {
     const L = this.lines();
     let last = L.length - 1;
     while (last > 0 && !L[last]) last--;
-    const footer = L.slice(Math.max(0, last - 4), last + 1).join(' ');
-    if (!/Esc to cancel|Enter to (select|confirm|approve)|Esc: cancel|↑\/↓ to navigate|\(y\/n\)|y to allow|confirm/i.test(footer)) return null;
+    // Collect footer region (last ~5 non-empty lines, ignoring status line / shortcuts chrome)
+    const tailRows = [];
+    for (let i = last; i >= Math.max(0, last - 6) && tailRows.length < 5; i--) {
+      const t = L[i].trim();
+      if (t) tailRows.unshift({ row: i, text: t });
+    }
+    const footer = tailRows.map(x => x.text).join(' ');
+    // Never treat slash-command autocomplete dropdowns as modal dialogs
+    if (/tab Complete/i.test(footer)) return null;
+    const isDialogFooter = /Esc to cancel|Enter to (select|confirm|approve)|Esc: cancel|↑\/↓ to navigate|\(y\/n\)|y to allow|confirm|enter Actions|enter Select|enter Confirm|esc Exit|esc Cancel|←\/→ Action|↑\/↓ Navigate/i.test(footer);
+    if (!isDialogFooter) return null;
+
+    // Identify the footer start row so we don't parse footer text as options or body
+    let footRow = last;
+    for (const r of tailRows) {
+      if (/Keyboard:|Esc to cancel|Enter to|Esc: cancel|↑\/↓|←\/→|esc Exit|esc Cancel|\? for shortcuts|◆\s*terrain/i.test(r.text)) {
+        footRow = Math.min(footRow, r.row);
+      }
+    }
+    const scanEnd = Math.max(0, footRow - 1);
+
+    // 1. Horizontal bracketed action bar (e.g. "[Restart]   Disable    Authenticate")
+    if (/←\/→/i.test(footer)) {
+      for (let i = scanEnd; i >= Math.max(0, scanEnd - 12); i--) {
+        const line = L[i].trim();
+        if (!line || !/\[[A-Za-z][A-Za-z0-9 _/-]{1,28}\]/.test(line)) continue;
+        const parts = line.split(/\s{2,}/).map(s => s.trim()).filter(Boolean);
+        if (parts.length >= 2 && parts.some(p => /^\[.+\]$/.test(p))) {
+          const run = parts.map((p, k) => {
+            const sel = /^\[(.+)\]$/.test(p);
+            return { n: k + 1, label: sel ? p.slice(1, -1).trim() : p, selected: sel, row: i };
+          });
+          const body = this._dialogBody(L, i - 1);
+          const title = body.find(t => /\?$/.test(t)) || body.find(Boolean) || 'Actions';
+          return { title, text: body.join('\n').replace(/\n{3,}/g, '\n\n'), numbered: false, horizontal: true, options: run.map(({ n, label, selected }) => ({ n, label, selected })), footer: footer.trim() };
+        }
+      }
+    }
+
+    // 2. Numbered options (1. ... 2. ...)
     const opts = [];
-    for (let i = last; i >= Math.max(0, last - 40); i--) {
+    for (let i = scanEnd; i >= Math.max(0, scanEnd - 40); i--) {
       const m = L[i].match(/^\s*([❯›▸>])?\s*(\d{1,2})\.\s+(\S.*)$/);
       if (m) opts.unshift({ n: +m[2], label: m[3].trim(), selected: !!m[1], row: i });
     }
-    // keep the last run of options numbered 1..k
     const start = opts.map(o => o.n).lastIndexOf(1);
     let run = start < 0 ? [] : opts.slice(start).filter((o, k) => o.n === k + 1);
     let numbered = true;
+
+    // 3. Unnumbered cursor-selected menu (❯/›/▸ or Antigravity's ASCII >)
     if (!run.length) {
-      // a menu without numbers (e.g. folder-trust dialog): one line carries ❯/›/▸, others align under it
       let sel = -1, glyph = '❯';
-      for (let i = last; i >= Math.max(0, last - 20); i--) {
-        const gm = L[i].match(/^\s*([❯›▸])\s+\S/);
-        if (gm) { sel = i; glyph = gm[1]; break; }
+      for (let i = scanEnd; i >= Math.max(0, scanEnd - 24); i--) {
+        const gm = L[i].match(/^\s*([❯›▸>])\s+\S/);
+        if (gm) {
+          // Ignore the main prompt input line (which sits directly between ──── borders)
+          const above = i > 0 ? L[i - 1].trim() : '';
+          const below = i + 1 < L.length ? L[i + 1].trim() : '';
+          if (gm[1] === '>' && /^[─╌━═]{8,}$/.test(above) && /^[─╌━═]{8,}$/.test(below)) continue;
+          sel = i; glyph = gm[1]; break;
+        }
       }
-      if (sel < 0) return null;
-      const ind = L[sel].indexOf(glyph);
-      const isOpt = l => l.length > ind + 2 && !l.slice(0, ind).trim() && (l[ind] === glyph || l[ind] === ' ') && l[ind + 1] === ' ' && l[ind + 2] !== ' ';
-      let a = sel, b = sel;
-      while (a > 0 && isOpt(L[a - 1])) a--;
-      while (b < last && isOpt(L[b + 1])) b++;
-      run = L.slice(a, b + 1).map((l, k) => ({ n: k + 1, label: l.slice(ind + 2).trim(), selected: a + k === sel, row: a + k }));
-      numbered = false;
+      if (sel >= 0) {
+        const ind = L[sel].indexOf(glyph);
+        const stripCursor = l => {
+          const raw = l.slice(ind);
+          return raw.startsWith(glyph) ? raw.slice(1).trim() : raw.trim();
+        };
+        const isRule = l => /^[─╌━═]{8,}$/.test(l.trim());
+        const isMeta = l => /^\s*(Keyboard:|Plugins\s*\(|MCP Servers\s*$|\? for shortcuts|◆\s*terrain)/i.test(l);
+        const isSubNote = l => /^\s*\[[^\]]+\]\s*$/.test(l);
+        const isOpt = l => {
+          const t = l.trim();
+          if (!t || isRule(l) || isMeta(l) || isSubNote(l)) return false;
+          if (l.length <= ind + 1 || l.slice(0, ind).trim()) return false;
+          return (l[ind] === glyph || l[ind] === ' ') && /\s/.test(l[ind + 1] || '');
+        };
+        // Walk upward and downward from sel, allowing single indented status lines (like "[Auth Needed]") under an item
+        const rows = [];
+        let a = sel;
+        while (a > 0) {
+          if (isOpt(L[a - 1])) { a--; continue; }
+          if (a >= 2 && isSubNote(L[a - 1]) && isOpt(L[a - 2])) { a -= 2; continue; }
+          break;
+        }
+        let b = sel;
+        while (b < scanEnd) {
+          if (isOpt(L[b + 1])) { b++; continue; }
+          if (b + 1 <= scanEnd && isSubNote(L[b + 1])) { b++; continue; }
+          break;
+        }
+        for (let r = a; r <= b; r++) {
+          if (isSubNote(L[r])) {
+            if (rows.length) rows[rows.length - 1].label += ' ' + L[r].trim();
+            continue;
+          }
+          if (!isOpt(L[r])) continue;
+          rows.push({ n: rows.length + 1, label: stripCursor(L[r]), selected: r === sel, row: r });
+        }
+        run = rows;
+        numbered = false;
+      }
     }
-    // the dialog's text: from the rule above it down to the options
+
+    // 4. Info / empty modal dialog (e.g. Antigravity "/mcp" with "No MCP servers configured.")
+    if (!run.length) {
+      if (!/esc Exit|esc Cancel|Esc to cancel/i.test(footer)) return null;
+      const body = this._dialogBody(L, scanEnd);
+      if (!body.length) return null;
+      const title = body[0];
+      return { title, text: body.join('\n').replace(/\n{3,}/g, '\n\n'), numbered: false, horizontal: false, options: [], footer: footer.trim() };
+    }
+
+    const body = this._dialogBody(L, run[0].row - 1);
+    let title = '';
+    for (let i = body.length - 1; i >= 0; i--) { const t = body[i]; if (t) { title = t; if (/\?$/.test(t)) break; } }
+    if (!numbered) title = body.find(t => /\?$/.test(t)) || (body.find(t => /\?(\s|$)/.test(t)) || '').replace(/\?\s.*$/, '?') || body.find(Boolean) || '';
+    return { title, text: body.join('\n').replace(/\n{3,}/g, '\n\n'), numbered, horizontal: false, options: run.map(({ n, label, selected }) => ({ n, label, selected })), footer: footer.trim() };
+  }
+
+  _dialogBody(L, fromRow) {
     const body = [];
-    for (let i = run[0].row - 1; i >= Math.max(0, run[0].row - 16); i--) {
+    for (let i = fromRow; i >= Math.max(0, fromRow - 16); i--) {
       const t = L[i].trim();
       if (/^[─╌━═]{8,}$/.test(t)) break;
+      if (/^(?:◆\s*terrain|\?\s*for shortcuts)/i.test(t)) continue;
       body.unshift(t);
     }
     while (body.length && !body[0]) body.shift();
     while (body.length && !body[body.length - 1]) body.pop();
-    let title = '';
-    for (let i = body.length - 1; i >= 0; i--) { const t = body[i]; if (t) { title = t; if (/\?$/.test(t)) break; } }
-    if (!numbered) title = body.find(t => /\?$/.test(t)) || (body.find(t => /\?(\s|$)/.test(t)) || '').replace(/\?\s.*$/, '?') || body.find(Boolean) || '';
-    return { title, text: body.join('\n').replace(/\n{3,}/g, '\n\n'), numbered, options: run.map(({ n, label, selected }) => ({ n, label, selected })), footer: footer.trim() };
+    return body;
   }
 
   // Extract visible confirmation context from the bottom of the screen when an engine reports

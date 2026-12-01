@@ -522,6 +522,12 @@ export const antigravityEngine = {
               status: st.status === 'done' ? 'completed' : st.status === 'in_progress' ? 'in_progress' : 'pending',
             }));
           }
+          if (name === 'ask_question' && Array.isArray(rawArgs.questions) && rawArgs.questions.length && s.hub) {
+            s.pending = {
+              id: ++s.hub.seq, kind: 'question', tool: 'ask_question', toolId: id,
+              input: { questions: rawArgs.questions }, qIndex: 0, at: ms || Date.now(), seen: false,
+            };
+          }
           if (name === 'invoke_subagent' || (name === 'swarm' && rawArgs.action === 'add')) {
             const hintTxt = String(rawArgs.Prompt || rawArgs.brief || rawArgs.Role || '');
             const pm = hintTxt.match(/(?:^|[\s(`'"])((?:[\w.-]+\/)+[\w.-]*)/);
@@ -554,7 +560,7 @@ export const antigravityEngine = {
       s.notePrs(o.content);
       ev.rev++;
       s.mark(i);
-      if (s.pending && s.pending.tool === ev.name) s.clearPending();
+      if (s.pending && (s.pending.toolId === ev.id || s.pending.tool === ev.name)) s.clearPending();
       const ag = s.agents.find(a => a.toolId === ev.id);
       if (ag) { ag.status = isErr ? 'failed' : 'done'; ag.endMs = ms || s.lastMs; }
     }
@@ -647,7 +653,7 @@ export const antigravityEngine = {
     }
     if (!s.branch) { const b = getBranchAsync(s.cwd); if (b) s.branch = b; }
 
-    // Surface tool confirmation prompts via statusLine (enriched with transcript tool call + screen box)
+    // Surface tool confirmation / ask_question prompts via statusLine (enriched with transcript tool call + screen box)
     if (j.tool_confirmation_pending) {
       s.poll();
       let liveTool = null;
@@ -656,7 +662,15 @@ export const antigravityEngine = {
         if (e.kind === 'user') break;
         if (e.kind === 'tool' && e.status === 'running') { liveTool = e; break; }
       }
-      if (!s.pending) {
+      if (liveTool && liveTool.name === 'ask_question') {
+        const qs = (liveTool._rawArgs && liveTool._rawArgs.questions) || (liveTool.input && liveTool.input.questions) || [];
+        if ((!s.pending || s.pending.kind !== 'question' || s.pending.toolId !== liveTool.id) && qs.length) {
+          s.pending = {
+            id: ++s.hub.seq, kind: 'question', tool: 'ask_question', toolId: liveTool.id,
+            input: { questions: qs }, qIndex: 0, at: liveTool.at || Date.now(), seen: false,
+          };
+        }
+      } else if (!s.pending) {
         s.pending = {
           id: ++s.hub.seq,
           kind: 'permission',
@@ -669,7 +683,7 @@ export const antigravityEngine = {
           seen: false,
           defaultOptions: [{ key: 'y', label: 'Allow (y)' }, { key: 'n', label: 'Deny (n)' }],
         };
-      } else if (liveTool && (s.pending.tool === 'tool_confirmation' || !Object.keys(s.pending.input || {}).length)) {
+      } else if (s.pending.kind === 'permission' && liveTool && (s.pending.tool === 'tool_confirmation' || !Object.keys(s.pending.input || {}).length)) {
         s.pending.tool = liveTool.name;
         s.pending.toolKind = liveTool.toolKind;
         s.pending.input = Object.assign({}, liveTool.input);
@@ -682,15 +696,37 @@ export const antigravityEngine = {
     const cw = j.context_window || {};
     const rateLimits = {};
     if (j.quota && typeof j.quota === 'object') {
-      const entries = Object.entries(j.quota).filter(([, v]) => v && !v.disabled && v.remaining_fraction != null);
-      if (entries[0]) {
-        const [, q0] = entries[0];
-        rateLimits.session = { used_percentage: Math.round((1 - q0.remaining_fraction) * 100), resets_at: q0.reset_time || (q0.reset_in_seconds ? Date.now() + q0.reset_in_seconds * 1000 : null) };
-      }
-      if (entries[1]) {
-        const [, q1] = entries[1];
-        rateLimits.weekly = { used_percentage: Math.round((1 - q1.remaining_fraction) * 100), resets_at: q1.reset_time || (q1.reset_in_seconds ? Date.now() + q1.reset_in_seconds * 1000 : null) };
-      }
+      const valid = Object.entries(j.quota).filter(([, v]) => v && !v.disabled && v.remaining_fraction != null);
+      const modelStr = String((j.model && (j.model.id || j.model.display_name)) || s.model || '');
+      const wantPrefix = /claude|anthropic|gpt|openai|\bo[134]\b/i.test(modelStr) ? '3p' : 'gemini';
+      const isActive = ([, v]) => v.remaining_fraction < 1 || (v.reset_in_seconds != null && v.reset_in_seconds > 0);
+      const pick = (winRe) => {
+        const pref = valid.find(([k]) => k.toLowerCase().startsWith(wantPrefix) && winRe.test(k));
+        if (pref && isActive(pref)) return pref;
+        const anyAct = valid.find(([k, v]) => winRe.test(k) && isActive([k, v]));
+        if (anyAct) return anyAct;
+        return pref || valid.find(([k]) => winRe.test(k)) || null;
+      };
+      const fmtQuota = (entry, fallbackLabel) => {
+        if (!entry) return null;
+        const [key, q] = entry;
+        const fam = key.toLowerCase().startsWith('gemini') ? 'Gemini' : key.toLowerCase().startsWith('3p') ? '3P' : '';
+        const win = /5h|session/i.test(key) ? '5h' : /week|7d/i.test(key) ? '7d' : fallbackLabel;
+        const resetMs = q.reset_in_seconds > 0
+          ? Date.now() + q.reset_in_seconds * 1000
+          : (q.reset_time && !/^1970-01-01/.test(String(q.reset_time)) ? Date.parse(q.reset_time) : null);
+        return {
+          label: fam ? `${fam} ${win}` : fallbackLabel,
+          used_percentage: Math.max(0, Math.min(100, (1 - q.remaining_fraction) * 100)),
+          resets_at: resetMs && Number.isFinite(resetMs) ? resetMs : null,
+        };
+      };
+      const sPick = pick(/5h|session|hour/i);
+      const wPick = pick(/week|7d/i);
+      const sLim = fmtQuota(sPick || valid[0], '5-hour window');
+      const wLim = fmtQuota(wPick || (valid[1] !== sPick ? valid[1] : null), 'Weekly');
+      if (sLim) rateLimits.session = sLim;
+      if (wLim) rateLimits.weekly = wLim;
     }
     s.status = {
       model: j.model,

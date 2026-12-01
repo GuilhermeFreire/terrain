@@ -3057,32 +3057,44 @@ function pickWanted(){
   return true;
 }
 
-let qSel = 0, qShown = null;
+let qSel = 0, qShown = null, qMulti = new Set();
+function qOptNorm(o){ return typeof o === 'string' ? { label:o, description:'' } : { label:(o && o.label) || String(o || ''), description:(o && o.description) || '', figCol:o && o.figCol }; }
 function renderQuestion(force){
-  const Q = F && F.question; if (!Q){ $('#ask').innerHTML = ''; qShown = null; return; }
+  const Q = F && F.question; if (!Q){ $('#ask').innerHTML = ''; qShown = null; qMulti.clear(); return; }
   if (!force && qShown === Q.id) return;
+  if (qShown !== Q.id){ qSel = 0; qMulti.clear(); }
   qShown = Q.id;
   // a compact decision bar under the stage: the figure the question is about stays the main thing
-  const ok = Q.options.length;
-  const opts = Q.options.map((o, k) => {
+  const normOpts = (Q.options || []).map(qOptNorm);
+  const ok = normOpts.length, multi = !!Q.multiSelect;
+  const opts = normOpts.map((o, k) => {
     const rec = /\(Recommended\)/.test(o.label);
-    return `<button class="qo${k === qSel ? ' on' : ''}" data-k="${k}"><span class="key">${k + 1}</span><span class="l">${esc(o.label.replace(/\s*\(Recommended\)/, ''))}${rec ? '<span class="rec" title="Recommended">★</span>' : ''}</span></button>`;
+    const on = multi ? qMulti.has(k) : k === qSel;
+    const focused = multi && k === qSel ? ' style="outline:1px solid var(--cyan)"' : '';
+    return `<button class="qo${on ? ' on' : ''}" data-k="${k}"${focused}><span class="key">${multi ? (on ? '✓' : k + 1) : k + 1}</span><span class="l">${esc(o.label.replace(/\s*\(Recommended\)/, ''))}${rec ? '<span class="rec" title="Recommended">★</span>' : ''}</span></button>`;
   }).join('') + `<button class="qo${qSel === ok ? ' on' : ''}" data-k="${ok}"><span class="key">${ok + 1}</span><span class="l">Other…</span></button>`;
-  const cur = qSel < ok ? Q.options[qSel] : null;
+  const cur = qSel < ok ? normOpts[qSel] : null;
   const fig = Q.figure && figById(Q.figure);
-  $('#ask').innerHTML = `<div class="qh"><h2>DECISION</h2><span class="jp">決定</span><span class="q">${esc(Q.question)}</span><span class="hd">${esc(String(Q.header || 'Question').toUpperCase())}</span></div>
-    ${Q.multiSelect || Q.count > 1 ? `<div class="qnote">${Q.multiSelect ? 'Pick several' : Q.count + ' questions'}: answer this one in the terminal for now.</div>` : ''}
+  const stepHdr = Q.count > 1 ? `Q ${(Q.activeIndex || 0) + 1} / ${Q.count}` : String(Q.header || 'Question').toUpperCase();
+  const isLast = !Q.count || (Q.activeIndex || 0) + 1 >= Q.count;
+  $('#ask').innerHTML = `<div class="qh"><h2>DECISION</h2><span class="jp">決定</span><span class="q">${esc(Q.question)}</span><span class="hd">${esc(stepHdr)}${multi ? ' · MULTI' : ''}</span></div>
     <div class="qopts">${opts}</div>
-    <div class="qd">${cur ? `<span class="dsc">${/\(Recommended\)/.test(cur.label) ? '<b>RECOMMENDED</b>' : ''}${esc(cur.description)}</span>` : `<input id="qOther" placeholder="Type your own answer" spellcheck="false">`}
-      ${fig ? `<span class="qfig">▣ FIG ${pad(fig.n)} ON STAGE<br><span style="color:var(--dim)">HOVER AN OPTION</span></span>` : ''}<button class="btn" id="qGo">Submit ⏎</button></div>`;
+    <div class="qd">${qSel === ok ? `<input id="qOther" placeholder="Type your own answer" spellcheck="false">` : `<span class="dsc">${cur && /\(Recommended\)/.test(cur.label) ? '<b>RECOMMENDED</b>' : ''}${esc((cur && cur.description) || (multi ? 'Click options to toggle, then submit' : ''))}</span>`}
+      ${fig ? `<span class="qfig">▣ FIG ${pad(fig.n)} ON STAGE<br><span style="color:var(--dim)">HOVER AN OPTION</span></span>` : ''}<button class="btn" id="qGo">${isLast ? 'Submit ⏎' : 'Next ⏎'}</button></div>`;
   $$('#ask .qo').forEach(b => {
-    b.onclick = () => { qSel = +b.dataset.k; renderQuestion(true); if (qSel === ok) $('#qOther').focus(); };
-    // hovering previews an option: its column on the figure and its description
+    b.onclick = () => {
+      const k = +b.dataset.k;
+      qSel = k;
+      if (multi && k < ok){ if (qMulti.has(k)) qMulti.delete(k); else qMulti.add(k); }
+      renderQuestion(true);
+      if (qSel === ok && $('#qOther')) $('#qOther').focus();
+    };
     const dsc = $('#ask .dsc'), dsc0 = dsc && dsc.innerHTML;
-    b.onmouseenter = () => { const o = Q.options[+b.dataset.k]; simHl(o ? o.figCol : null); if (dsc && o) dsc.textContent = o.description; };
+    b.onmouseenter = () => { const o = normOpts[+b.dataset.k]; simHl(o ? o.figCol : null); if (dsc && o && o.description) dsc.textContent = o.description; };
     b.onmouseleave = () => { simHl(cur ? cur.figCol : null); if (dsc) dsc.innerHTML = dsc0; };
   });
   $('#qGo').onclick = submitQ;
+  $('#figs').style.setProperty('--askH', ($('#ask').offsetHeight + 24) + 'px');
   simHl(cur ? cur.figCol : null);
 }
 // dim every column of the question's figure except the one an option refers to
@@ -3092,11 +3104,24 @@ function simHl(col){
 }
 async function submitQ(){
   const Q = F.question; if (!Q || !needLink()) return;
-  const ok = Q.options.length;
+  const normOpts = (Q.options || []).map(qOptNorm);
+  const ok = normOpts.length, multi = !!Q.multiSelect;
+  const isLast = !Q.count || (Q.activeIndex || 0) + 1 >= Q.count;
+  const otherTxt = ($('#qOther') || {}).value || '';
   try {
-    if (qSel === ok) await act('answer', { choice:'other', text:($('#qOther') || {}).value || '' });
-    else await act('answer', { choice:qSel + 1 });
-    dismissed.add(Q.id); setState(HOME); toast('Answered · ' + (qSel === ok ? 'your own answer' : Q.options[qSel].label));
+    if (multi){
+      const picked = [...qMulti].sort((a, b) => a - b).map(k => k + 1);
+      if (!picked.length && !otherTxt.trim()){ toast('Select at least one option'); return; }
+      await act('answer', { choices:picked, text:otherTxt });
+    } else if (qSel === ok){
+      if (!otherTxt.trim()){ toast('Type your answer first'); if ($('#qOther')) $('#qOther').focus(); return; }
+      await act('answer', { choice:'other', text:otherTxt });
+    } else {
+      await act('answer', { choice:qSel + 1 });
+    }
+    dismissed.add(Q.id);
+    if (isLast) setState(HOME);
+    toast(isLast ? 'Answered · ' + (multi ? `${qMulti.size} selected` : qSel === ok ? 'your own answer' : normOpts[qSel].label) : `Q${(Q.activeIndex || 0) + 1} sent · next question…`);
   } catch (e){ toast(e.message); }
 }
 
@@ -3610,12 +3635,17 @@ document.addEventListener('keydown', e => {
     return;
   }
   if (state === 'question' && F.question){
-    const ok = F.question.options.length;
+    const ok = (F.question.options || []).length, multi = !!F.question.multiSelect;
     if (e.key === 'Escape'){ dismissed.add(F.question.id); setState(HOME); return; }
     if (e.key === 'Enter'){ e.preventDefault(); submitQ(); return; }
     if (inInput) return;
-    if (/^[1-9]$/.test(e.key) && +e.key <= ok + 1){ qSel = +e.key - 1; renderQuestion(true); if (qSel === ok) $('#qOther').focus(); return; }
-    if (['ArrowDown', 'ArrowUp', 'ArrowLeft', 'ArrowRight'].includes(e.key)){ e.preventDefault(); qSel = (qSel + (e.key === 'ArrowDown' || e.key === 'ArrowRight' ? 1 : -1) + ok + 1) % (ok + 1); renderQuestion(true); if (qSel === ok) $('#qOther').focus(); }
+    if (e.key === ' ' && multi && qSel < ok){ e.preventDefault(); if (qMulti.has(qSel)) qMulti.delete(qSel); else qMulti.add(qSel); renderQuestion(true); return; }
+    if (/^[1-9]$/.test(e.key) && +e.key <= ok + 1){
+      qSel = +e.key - 1;
+      if (multi && qSel < ok){ if (qMulti.has(qSel)) qMulti.delete(qSel); else qMulti.add(qSel); }
+      renderQuestion(true); if (qSel === ok && $('#qOther')) $('#qOther').focus(); return;
+    }
+    if (['ArrowDown', 'ArrowUp', 'ArrowLeft', 'ArrowRight'].includes(e.key)){ e.preventDefault(); qSel = (qSel + (e.key === 'ArrowDown' || e.key === 'ArrowRight' ? 1 : -1) + ok + 1) % (ok + 1); renderQuestion(true); if (qSel === ok && $('#qOther')) $('#qOther').focus(); }
     return;
   }
   if (e.key === 'Escape'){

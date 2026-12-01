@@ -341,18 +341,60 @@ class Session {
     this.write(KEYS[name]);
   }
 
-  async answer({ choice, text }) {
+  async answer({ choice, choices, text }) {
     const p = this.pending;
-    if (p && p.kind === 'question' && choice === 'other') {
-      const opts = (this.dialog && this.dialog.options) || [];
-      const other = opts.find(o => /^type something/i.test(o.label));
-      const n = other ? other.n : (((p.input.questions || [])[0] || {}).options || []).length + 1;
-      this.write(String(n));
-      await sleep(250);
-      this.write(String(text || '').replace(/\x1b/g, ''));
-      await sleep(120);
-      this.write('\r');
-    } else if (this.dialog && !this.dialog.numbered && /^\d+$/.test(String(choice))) {
+    if (p && p.kind === 'question') {
+      const qs = p.input.questions || [];
+      const qIdx = Math.min(p.qIndex || 0, Math.max(0, qs.length - 1));
+      const curQ = qs[qIdx] || {};
+      const curOpts = curQ.options || [];
+      const isMulti = !!(curQ.multiSelect || curQ.is_multi_select);
+      const cleanText = String(text || '').replace(/\x1b/g, '').replace(/\r\n?/g, ' ').trim();
+
+      if (this.engine.id === 'antigravity') {
+        const dOpts = (this.dialog && this.dialog.options) || [];
+        let pos = Math.max(0, dOpts.findIndex(o => o.selected));
+        const moveTo = async target => {
+          const steps = target - pos;
+          for (let i = 0; i < Math.abs(steps); i++) { this.write(steps > 0 ? KEYS.down : KEYS.up); await sleep(50); }
+          pos = target;
+        };
+        if (isMulti && Array.isArray(choices) && choices.length) {
+          const idxs = [...new Set(choices.map(c => +c - 1).filter(n => Number.isInteger(n) && n >= 0 && n < curOpts.length))].sort((a, b) => a - b);
+          for (const idx of idxs) { await moveTo(idx); this.write(' '); await sleep(70); }
+          if (cleanText) {
+            await moveTo(curOpts.length); await sleep(70); this.write('\r'); await sleep(220);
+            this.write(cleanText); await sleep(120); this.write('\r');
+          } else {
+            await sleep(80); this.write('\r');
+          }
+        } else if (choice === 'other') {
+          await moveTo(curOpts.length); await sleep(70); this.write('\r'); await sleep(220);
+          this.write(cleanText); await sleep(120); this.write('\r');
+        } else {
+          await moveTo(Math.max(0, (+choice || 1) - 1)); await sleep(70); this.write('\r');
+        }
+      } else if (choice === 'other') {
+        const opts = (this.dialog && this.dialog.options) || [];
+        const other = opts.find(o => /^type something/i.test(o.label));
+        const n = other ? other.n : curOpts.length + 1;
+        this.write(String(n));
+        await sleep(250);
+        this.write(cleanText);
+        await sleep(120);
+        this.write('\r');
+      } else if (this.dialog && !this.dialog.numbered && /^\d+$/.test(String(choice))) {
+        await this.menu(+choice);
+      } else {
+        this.write(String(choice));
+      }
+
+      if (qIdx + 1 < qs.length) { p.qIndex = qIdx + 1; this.rev++; }
+      else { p.answered = Date.now(); this.rev++; }
+      return;
+    }
+
+    if (this.dialog && !this.dialog.numbered && /^\d+$/.test(String(choice))) {
       await this.menu(+choice);
       if (text && p && p.kind === 'permission') { await sleep(700); await this.prompt(text); }
     } else {
@@ -562,7 +604,10 @@ class Session {
         surface: 'console', notice: this.notice && now - this.notice.at < 15000 ? this.notice : null,
       },
       context: { used, window: win, autocompactAt: 0.9, breakdown: [{ label: 'Conversation', tokens: used }] },
-      rateLimits: { session: limit(rl.five_hour || rl.session, '5-hour window'), weekly: limit(rl.seven_day || rl.weekly, 'Weekly') },
+      rateLimits: {
+        session: limit(rl.five_hour || rl.session, (rl.session && rl.session.label) || '5-hour window'),
+        weekly: limit(rl.seven_day || rl.weekly, (rl.weekly && rl.weekly.label) || 'Weekly'),
+      },
       todos: this.todos,
       subagents: this.agents.map(a => Object.assign({}, a, { seconds: a.status === 'running' && a.startMs ? Math.round((now - a.startMs) / 1000) : a.seconds })),
       backgroundTasks: this.bg.slice(-8).map(b => Object.assign({}, b, { seconds: b.startMs ? Math.round(((b.status === 'running' || b.status === 'watching' ? now : b.endMs || b.startMs)) - b.startMs) / 1000 : 0 })),
@@ -604,7 +649,21 @@ class Session {
           suggestions: p.suggestions,
         };
       })() : null,
-      question: p && p.kind === 'question' ? Object.assign({ id: p.id }, ((p.input.questions || [])[0]) || {}, { count: (p.input.questions || []).length, options: (((p.input.questions || [])[0] || {}).options || []) }) : null,
+      question: p && p.kind === 'question' ? (() => {
+        const rawQs = Array.isArray(p.input.questions) ? p.input.questions : [];
+        const normQs = rawQs.map((q, idx) => ({
+          question: q.question || '',
+          header: q.header || (rawQs.length > 1 ? `Question ${idx + 1} / ${rawQs.length}` : 'Question'),
+          multiSelect: !!(q.multiSelect || q.is_multi_select),
+          figure: q.figure || null,
+          options: (q.options || []).map(o => typeof o === 'string'
+            ? { label: o, description: '' }
+            : { label: o.label || String(o), description: o.description || '', figCol: o.figCol }),
+        }));
+        const qIdx = Math.min(p.qIndex || 0, Math.max(0, normQs.length - 1));
+        const curQ = normQs[qIdx] || { question: '', header: 'Question', multiSelect: false, options: [] };
+        return Object.assign({ id: p.id + ':' + qIdx, pendingId: p.id, activeIndex: qIdx, count: normQs.length, questions: normQs }, curQ);
+      })() : null,
       menu: !p && dlg ? { id: JSON.stringify([dlg.title, dlg.options.map(o => o.label)]), title: dlg.title, text: dlg.text, numbered: dlg.numbered, options: dlg.options } : null,
       queued: this.queue.filter(q => !q.hidden).map(q => ({ text: clip(q.text, 4000), at: q.at, ts: hms(q.at), origin: q.origin })),
       spinner: this.engineSpin !== undefined

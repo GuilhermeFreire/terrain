@@ -5462,6 +5462,10 @@ function tfxSync(){
       if (TFX.uplink && TFX.uplink.id === ev.key){ TFX.uplink.running = false; TFX.uplink.endAt = now; }
     }
   }
+  if (F.meta && F.meta.status === 'idle'){
+    if (TFX.layer && TFX.layer.running){ TFX.layer.running = false; TFX.layer.endAt = now; if (TFX.layer.kind === 'mcp' && !TFX.layer.lockAt) TFX.layer.lockAt = now; }
+    if (TFX.uplink && TFX.uplink.running){ TFX.uplink.running = false; TFX.uplink.endAt = now; }
+  }
   // Sync live subagent drones
   for (const ag of F.subagents || []){
     const cur = TFX.drones.get(ag.id);

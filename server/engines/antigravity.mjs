@@ -359,6 +359,25 @@ function refreshDiscovery() {
   });
 }
 
+function closeStaleOpenTools(s, ms) {
+  if (!s._agyOpenTools || !s._agyOpenTools.length) return;
+  while (s._agyOpenTools.length) {
+    const toolId = s._agyOpenTools.shift();
+    const i = s.toolIdx.get(toolId);
+    if (i == null) continue;
+    const ev = s.events[i];
+    if (!ev || ev.status !== 'running') continue;
+    ev.status = 'ok';
+    if (ev.ms && ms && ms >= ev.ms) ev.durationMs = ms - ev.ms;
+    ev.result = ev.result || { summary: 'Done' };
+    delete ev._rawArgs;
+    ev.rev++;
+    s.mark(i);
+    const ag = s.agents.find(a => a.toolId === ev.id);
+    if (ag && ag.status === 'running') { ag.status = 'done'; ag.endMs = ms || s.lastMs; }
+  }
+}
+
 export const antigravityEngine = {
   id: 'antigravity',
   aliases: ['agy', 'neon'],
@@ -487,6 +506,7 @@ export const antigravityEngine = {
     const idx = o.step_index != null ? o.step_index : s.events.length;
 
     if (o.type === 'USER_INPUT') {
+      closeStaleOpenTools(s, ms);
       const text = extractUserRequest(o.content);
       if (!text) return;
       const origin = s.consoleTexts.has(text.trim()) ? 'console' : 'terminal';
@@ -497,6 +517,8 @@ export const antigravityEngine = {
     }
 
     if (o.type === 'PLANNER_RESPONSE') {
+      // Any tool calls from a previous PLANNER_RESPONSE batch have necessarily completed before the model responds again
+      closeStaleOpenTools(s, ms);
       if (o.model && (!s.model || !s.model.includes(' '))) s.model = o.model;
       const tot = (o.input_tokens || 0) + (o.cache_read_tokens || 0) + (o.output_tokens || 0);
       if (tot > 0) s.context = tot;
@@ -625,6 +647,7 @@ export const antigravityEngine = {
       }
       case 'Stop':
         s.clearPending();
+        closeStaleOpenTools(s, Date.now());
         s.engineSpin = null;
         if (s.reg) s.reg.status = 'idle';
         s.rev++;
@@ -662,6 +685,7 @@ export const antigravityEngine = {
         s.engineSpin = { verb: 'Running tool', thinking: false, tool: true, since: (s.engineSpin && s.engineSpin.since) || Date.now() };
       } else {
         s.engineSpin = null;
+        if (j.agent_state === 'idle') closeStaleOpenTools(s, Date.now());
       }
       if (changedSt && s.hub) s.hub.listChanged();
     }

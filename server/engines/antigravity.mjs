@@ -76,15 +76,33 @@ function extractUserRequest(content) {
 
 function preferFullTranscript(p) {
   if (!p) return null;
-  if (p.endsWith(path.sep + 'transcript.jsonl')) {
-    const full = p.slice(0, -'transcript.jsonl'.length) + 'transcript_full.jsonl';
-    if (fs.existsSync(full)) return full;
+  const candidates = [];
+  const addPair = base => {
+    if (!base) return;
+    if (base.endsWith(path.sep + 'transcript.jsonl')) {
+      candidates.push(base.slice(0, -'transcript.jsonl'.length) + 'transcript_full.jsonl');
+    }
+    candidates.push(base);
+  };
+  addPair(p);
+  // Antigravity's statusLine sometimes emits ~/.gemini/antigravity/brain/... instead of antigravity-cli/brain/...
+  if (p.includes(`${path.sep}.gemini${path.sep}antigravity${path.sep}brain${path.sep}`)) {
+    addPair(p.replace(`${path.sep}.gemini${path.sep}antigravity${path.sep}brain${path.sep}`, `${path.sep}.gemini${path.sep}antigravity-cli${path.sep}brain${path.sep}`));
   }
-  return p;
+  for (const c of candidates) {
+    if (fs.existsSync(c)) return c;
+  }
+  return null;
 }
 
 function switchTranscript(s, tp) {
-  if (!tp || tp === s.file) return;
+  if (!tp || !fs.existsSync(tp)) return;
+  if (s.file) {
+    if (tp === s.file) return;
+    // Never downgrade from an existing transcript_full.jsonl to compact transcript.jsonl
+    if (s.file.endsWith(path.sep + 'transcript_full.jsonl') && tp.endsWith(path.sep + 'transcript.jsonl') && fs.existsSync(s.file)) return;
+    try { if (fs.realpathSync(s.file) === fs.realpathSync(tp)) return; } catch {}
+  }
   const hadData = s.offset > 0 || s.events.length > 0;
   s.file = tp;
   if (hadData) {

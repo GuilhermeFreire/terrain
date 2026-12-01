@@ -224,6 +224,8 @@ body[data-state=question] .fig.shown{bottom:var(--askH,200px)}
 .fxbar button.git:hover{border-color:var(--orange);background:rgba(255,138,31,.2);color:#fff}
 .fxbar button.up{border-color:rgba(255,42,42,.42);color:#FFB3B3}
 .fxbar button.up:hover{border-color:var(--red);background:rgba(255,42,42,.2);color:#fff}
+.fxbar button.mcp{border-color:rgba(57,255,136,.48);color:#9DFFC6}
+.fxbar button.mcp:hover{border-color:var(--green);background:rgba(57,255,136,.18);color:#fff}
 .fx-lbl{font:700 11.5px var(--cond);letter-spacing:.16em;paint-order:stroke;stroke:#04060c;stroke-width:3.5px;stroke-linejoin:round}
 .fx-jp{font:600 13.5px var(--jp);letter-spacing:.12em;paint-order:stroke;stroke:#04060c;stroke-width:3.5px;stroke-linejoin:round}
 .fx-mono{font:500 10.5px var(--mono);paint-order:stroke;stroke:#04060c;stroke-width:3px;stroke-linejoin:round}
@@ -2846,6 +2848,7 @@ function renderHud(){
       <button class="git" data-fxdemo="git-pull" data-tip="Git Pull/Fetch · download snapshot from cloud">受信 PULL</button>
       <button class="up" data-fxdemo="uplink-down" data-tip="External Uplink (Read) · cyan orbital beam">受信 UPLINK</button>
       <button class="up" data-fxdemo="uplink-up" data-tip="External Uplink (Mutate) · red orbital beam">送信 UPLINK</button>
+      <button class="mcp" data-fxdemo="mcp-connect" data-tip="MCP Connect · umbilical docking, harmonic synch &amp; clamp lock">接続 MCP</button>
       <button data-fxdemo="drone" data-tip="Subagent · drone launch, orbit &amp; return">分体 DRONE</button>
     </div>`;
   if (SURVEY){
@@ -4549,6 +4552,8 @@ $('#rightRest').addEventListener('click', e => {
   if (e.target.closest('[data-mcpopen]')){ openMcpModal(); return; }
   if (e.target.closest('[data-mcpslash]')){
     if (!needLink()) return;
+    const latest = (F && F.mcpServers && F.mcpServers.find(m => !m.disabled)) || null;
+    tfxStartMcpConnect({ name:(latest && latest.name) || TFX.lastMcpName || 'MCP BUS', transport:(latest && latest.transport) || 'http', detail:'/mcp · live handshake & OAuth', running:false, minDur:6400 });
     act('prompt', { text:'/mcp' }).then(() => toast('Sent /mcp to session')).catch(err => toast(err.message));
   }
 });
@@ -4704,19 +4709,30 @@ async function saveMcpServer(){
   try {
     const res = await act('mcp', body);
     const savedName = body.name;
+    const detail = body.url || [body.command, body.args].filter(Boolean).join(' ');
     mcpSt.data = res;
     resetMcpForm();
+    mcpSt.saving = false;
+    closeMcpModal();
+    tfxStartMcpConnect({ name:savedName, transport:body.transport, detail, running:false });
     toast(`Saved MCP "${savedName}" · run /mcp or restart to connect`);
+    return;
   } catch (e){ mcpSt.err = e.message; }
   mcpSt.saving = false; renderMcpModal();
 }
 async function toggleMcpServer(idx){
   const s = mcpSt.data && mcpSt.data.servers && mcpSt.data.servers[idx];
   if (!s) return;
+  const enabling = !!s.disabled;
   mcpSt.err = '';
   try {
     mcpSt.data = await act('mcp', { action:'toggle', name:s.name, scope:s.scope, disabled:!s.disabled });
-    toast(`${s.disabled ? 'Enabled' : 'Disabled'} MCP "${s.name}"`);
+    toast(`${enabling ? 'Enabled' : 'Disabled'} MCP "${s.name}"`);
+    if (enabling){
+      closeMcpModal();
+      tfxStartMcpConnect({ name:s.name, transport:s.transport, detail:s.url || [s.command, ...(s.args || [])].filter(Boolean).join(' '), running:false });
+      return;
+    }
   } catch (e){ mcpSt.err = e.message; }
   renderMcpModal();
 }
@@ -4778,8 +4794,10 @@ $('#mcpMod').addEventListener('click', e => {
   if (rm){ removeMcpServer(+rm.dataset.mcprm); return; }
   if (e.target.closest('[data-mcpsave]')){ saveMcpServer(); return; }
   if (e.target.closest('[data-mcprun]')){
+    const latest = (mcpSt.data && mcpSt.data.servers && mcpSt.data.servers.find(m => !m.disabled)) || null;
     closeMcpModal();
     if (!needLink()) return;
+    tfxStartMcpConnect({ name:(latest && latest.name) || TFX.lastMcpName || 'MCP BUS', transport:(latest && latest.transport) || 'http', detail:'/mcp · live handshake & OAuth', running:false, minDur:6400 });
     act('prompt', { text:'/mcp' }).then(() => toast('Sent /mcp to session')).catch(err => toast(err.message));
   }
 });
@@ -4927,10 +4945,11 @@ const GIT_BANNERS = [
 const TFX = {
   primed: false, seen: new Map(), empty: true, seed: 1,
   cv: null, ctx: null, w: 0, h: 0, dpr: 1, resized: true,
-  layer: null,        // floating stacked plate: 'maze' | 'tree' | 'git'
+  layer: null,        // floating stacked plate: 'maze' | 'tree' | 'git' | 'mcp'
   uplink: null,       // live orbital beam: { id, dir, service, label, startAt, running, endAt, minDur }
   drones: new Map(),  // subagentId -> { id, label, from, dest, u, v, startAt, status, returnAt, ok, demo }
   git: { snap: null, banner: null, lastBannerIdx: -1 },
+  lastMcpName: '',
 };
 function tfxClear(){
   if (TFX.ctx && !TFX.empty){
@@ -5081,6 +5100,11 @@ function classifyToolFx(ev){
       }
       if (/^(rg|grep|egrep|ag)$/.test(bin)) return { kind:'maze', label: clipText(p, 28) };
       if (/^(find|fd|ls|tree)$/.test(bin)) return { kind:'tree', label: clipText(p, 28) };
+      if ((bin === 'agy' || bin === 'claude') && toks[1] === 'mcp' && /^(add|enable|get|list)$/.test(toks[2] || '')){
+        const nm = toks.slice(3).find(x => !x.startsWith('-') && !/^https?:\/\//.test(x)) || 'MCP';
+        const urlTok = toks.find(x => /^https?:\/\//.test(x));
+        return { kind:'mcp', name: nm, transport: urlTok ? 'http' : 'stdio', detail: clipText(urlTok || p, 34) };
+      }
       if (/^(gcloud|bq|gsutil|sky|gh|curl|wget|http|ssh|scp|rsync|kubectl|docker)$/.test(bin)){
         const mut = (bin === 'scp' || bin === 'rsync')
           || (bin === 'gh' && /\b(create|merge|edit|comment|close|reopen|review|delete|release)\b/.test(p))
@@ -5325,7 +5349,29 @@ function tfxStartLayer(fx, evKey, running){
       TFX.git.snap = snap;
     }
     TFX.layer = { kind:'git', action:fx.action, sub:fx.sub || fx.action, id:evKey, label:fx.label, startAt:now, running, endAt:running ? null : now, minDur: fx.action === 'diff' ? 5400 : 4800, snap, banner, clearBannerOnEnd };
+  } else if (fx.kind === 'mcp'){
+    tfxStartMcpConnect({ id:evKey, name:fx.name || 'MCP', transport:fx.transport || 'http', detail:fx.detail || '', running });
   }
+}
+function tfxStartMcpConnect(opts){
+  const now = performance.now();
+  const o = opts || {};
+  const name = String(o.name || 'MCP').trim() || 'MCP';
+  TFX.lastMcpName = name;
+  TFX.layer = {
+    kind: 'mcp',
+    id: o.id || ('mcp-' + (++TFX.seed)),
+    name: clipText(name.toUpperCase(), 20),
+    transport: (o.transport === 'stdio' ? 'STDIO' : 'HTTP'),
+    detail: clipText(o.detail || '', 36),
+    startAt: now,
+    running: !!o.running,
+    endAt: o.running ? null : now,
+    lockAt: null,
+    ok: true,
+    minDur: o.minDur || 5400,
+  };
+  if (curFig !== 'map') showFig('map', { user:true });
 }
 function tfxStartUplink(fx, evKey, running){
   const now = performance.now();
@@ -5339,6 +5385,7 @@ function tfxSync(){
     // Recover sticky unpushed commit banner from history silently, and only animate currently-running tools
     let lastCommitSeen = false;
     for (const ev of T){
+      if (ev.kind === 'user' && ev.text && /^\/mcp\b/i.test(String(ev.text).trim())){ TFX.seen.set(ev.key, 'done'); continue; }
       if (ev.kind !== 'tool') continue;
       TFX.seen.set(ev.key, ev.status);
       const fx = classifyToolFx(ev);
@@ -5365,6 +5412,14 @@ function tfxSync(){
     return;
   }
   for (const ev of T){
+    if (ev.kind === 'user' && ev.text && /^\/mcp\b/i.test(String(ev.text).trim())){
+      if (!TFX.seen.has(ev.key)){
+        TFX.seen.set(ev.key, 'done');
+        const latest = (F && F.mcpServers && F.mcpServers.find(m => !m.disabled)) || null;
+        tfxStartMcpConnect({ id:ev.key, name:(latest && latest.name) || TFX.lastMcpName || 'MCP BUS', transport:(latest && latest.transport) || 'http', detail:'/mcp · live handshake & OAuth', running:false, minDur:6400 });
+      }
+      continue;
+    }
     if (ev.kind !== 'tool') continue;
     const prevSt = TFX.seen.get(ev.key);
     if (prevSt === ev.status) continue;
@@ -5375,7 +5430,10 @@ function tfxSync(){
       if (fx.kind === 'uplink') tfxStartUplink(fx, ev.key, ev.status === 'running');
       else tfxStartLayer(fx, ev.key, ev.status === 'running');
     } else if (prevSt === 'running' && ev.status !== 'running'){
-      if (TFX.layer && TFX.layer.id === ev.key){ TFX.layer.running = false; TFX.layer.endAt = now; }
+      if (TFX.layer && TFX.layer.id === ev.key){
+        TFX.layer.running = false; TFX.layer.endAt = now;
+        if (TFX.layer.kind === 'mcp'){ TFX.layer.lockAt = now; TFX.layer.ok = ev.status !== 'error'; }
+      }
       if (TFX.uplink && TFX.uplink.id === ev.key){ TFX.uplink.running = false; TFX.uplink.endAt = now; }
     }
   }
@@ -5405,6 +5463,7 @@ function triggerFxDemo(kind){
   else if (kind === 'git-pull') tfxStartLayer({ kind:'git', action:'pull', sub:'pull', label:'GIT PULL' }, id, false);
   else if (kind === 'uplink-down') tfxStartUplink({ kind:'uplink', dir:'down', service:'MCP · BIGQUERY', label:'SELECT * FROM metrics' }, id, false);
   else if (kind === 'uplink-up') tfxStartUplink({ kind:'uplink', dir:'up', service:'SKYPILOT', label:'sky launch train.yaml' }, id, false);
+  else if (kind === 'mcp-connect') tfxStartMcpConnect({ id, name:'notion', transport:'http', detail:'https://mcp.notion.com/mcp', running:false });
   else if (kind === 'drone'){
     const did = 'ag' + (TFX.drones.size + 1);
     const dest = subagentDest({ id: did + now, description:'Codebase Scout' }, TFX.drones.size);
@@ -5773,6 +5832,280 @@ function drawDronesFx(ctx, now, t){
   }
 }
 
+/* ---- 4. MCP Umbilical Docking & Harmonic Synch (接続) ---- */
+function isoHexPts(cu, cv, r, z, rot){
+  const pts = [];
+  for (let k = 0; k < 6; k++){
+    const a = rot + (k * Math.PI) / 3;
+    pts.push(P(cu + Math.cos(a) * r * 1.12, cv + Math.sin(a) * r * 0.92, z));
+  }
+  return pts;
+}
+function drawIsoHexPrism(ctx, cu, cv, r, z0, z1, rot, col, coreCol, pulse){
+  const bot = isoHexPts(cu, cv, r, z0, rot);
+  const top = isoHexPts(cu, cv, r, z1, rot);
+  // Sort the 6 side quads back-to-front by screen Y so arbitrary rotation always occludes cleanly
+  const faces = [];
+  for (let k = 0; k < 6; k++){
+    const n = (k + 1) % 6;
+    const avgY = (bot[k][1] + bot[n][1] + top[k][1] + top[n][1]) * 0.25;
+    faces.push({ k, n, avgY });
+  }
+  faces.sort((a, b) => a.avgY - b.avgY);
+  for (let i = 0; i < faces.length; i++){
+    const { k, n } = faces[i];
+    const front = i >= 3;
+    const quad = [bot[k], bot[n], top[n], top[k]];
+    cPoly(ctx, quad, front ? 'rgba(6,16,28,.94)' : 'rgba(4,10,20,.78)', col, front ? 1.5 : 0.85, null, 1, front ? 0.9 : 0.35);
+    if (front){
+      // Glowing vertical data rib on front armor plates
+      const mx0 = (bot[k][0] + bot[n][0]) * 0.5, my0 = (bot[k][1] + bot[n][1]) * 0.5;
+      const mx1 = (top[k][0] + top[n][0]) * 0.5, my1 = (top[k][1] + top[n][1]) * 0.5;
+      cLine(ctx, mx0, my0, mx1, my1, coreCol, 1.4, null, 0, 0.35 + 0.35 * pulse);
+    }
+  }
+  // Top armor deck + beveled inner core hexagon
+  cPoly(ctx, top, 'rgba(8,20,34,.96)', col, 1.8);
+  const mid = isoHexPts(cu, cv, r * 0.66, z1 + 2, rot);
+  cPoly(ctx, mid, coreCol, '#FFFFFF', 1.1, null, 0.22 + 0.18 * pulse, 0.75);
+  const inner = isoHexPts(cu, cv, r * 0.32, z1 + 4, rot + Math.PI / 6);
+  cPoly(ctx, inner, '#FFFFFF', coreCol, 1.3, null, 0.7 + 0.25 * pulse, 1);
+  return { bot, top, centerTop: P(cu, cv, z1 + 4), centerBot: P(cu, cv, z0) };
+}
+
+function drawMcpConnectLayer(ctx, L, now, t){
+  const age = (now - L.startAt) / 1000;
+  const lockStart = L.lockAt ? (L.lockAt - L.startAt) / 1000 : 2.35;
+  const locked = !L.running && age >= lockStart;
+  const lockAge = locked ? (age - lockStart) : 0;
+  let fadeOut = 0;
+  if (!L.running){
+    const finishAt = Math.max(L.startAt + L.minDur, (L.lockAt || L.startAt) + 2800);
+    if (now > finishAt) fadeOut = clamp01((now - finishAt) / 650);
+    if (fadeOut >= 1) return false;
+  }
+
+  const cu = U * 0.5, cv = V * 0.5;
+  const ok = L.ok !== false;
+  const openP = easeOut3(age / 0.55);
+  const descP = easeOut3((age - 0.08) / 0.72);
+  const hP = L.running
+    ? clamp01((age - 0.65) / 1.8) * 0.86 + 0.07 * (0.5 + 0.5 * Math.sin(t * 2.7))
+    : clamp01((age - 0.65) / Math.max(0.4, lockStart - 0.65));
+  const lockP = locked ? easeOut3(lockAge / 0.34) : 0;
+  const recoil = locked && lockAge < 0.42 ? Math.sin(clamp01(lockAge / 0.42) * Math.PI) * 5.5 : 0;
+  const synch = locked ? (ok ? 100 : 12.4) : Math.min(99.8, Math.max(0, hP * 99.6));
+  const pulse = 0.5 + 0.5 * Math.sin(t * 6.5);
+
+  const mainCol = locked ? (ok ? '#39FF88' : '#FF2A2A') : (hP > 0.55 ? '#FF8A1F' : '#35D0FF');
+  const coreCol = locked ? (ok ? '#39FF88' : '#FF2A2A') : '#35D0FF';
+  const op = Math.min(1, age / 0.25) * (1 - fadeOut);
+
+  // Pod altitude & spin: descends to hover at z=114, then slams into socket at z=8
+  const hoverZ = 114 + Math.sin(t * 4.4) * 3.8 * (1 - lockP);
+  const podZ = (295 - (295 - hoverZ) * descP) * (1 - lockP) + (8 + recoil) * lockP + easeInOut3(fadeOut) * 65;
+  const podH = 34;
+  const podRot = (1 - lockP) * (t * 0.65) + lockP * (Math.PI / 6);
+
+  ctx.save(); ctx.globalAlpha = op;
+
+  // 1. Subtle ground socket projection & concentric target rings on the terrain floor
+  const groundPt = P(cu, cv, 0);
+  const outerE = isoEllipse(cu, cv, 31 * openP, 0);
+  cEllipse(ctx, outerE.cx, outerE.cy, outerE.rx, outerE.ry, 'rgba(4,12,22,.52)', mainCol, 1.3, [6, 4], 0.72, 0.55);
+  const bayHex = isoHexPts(cu, cv, 15.5 * openP, 1, Math.PI / 6);
+  cPoly(ctx, bayHex, 'rgba(3,10,18,.88)', mainCol, 1.7);
+  const wellHex = isoHexPts(cu, cv, 10.5 * openP, 1, Math.PI / 6);
+  cPoly(ctx, wellHex, coreCol, '#FFFFFF', 1, null, 0.14 + 0.12 * pulse, 0.45);
+
+  // 2. Twin expanding isometric shockwaves when the pod slams & locks into the collar
+  if (locked && lockAge < 1.8){
+    for (let w = 0; w < 2; w++){
+      const wq = clamp01((lockAge - w * 0.18) / 1.15);
+      if (wq <= 0 || wq >= 1) continue;
+      const se = isoEllipse(cu, cv, 12 + easeOut3(wq) * 54, 2);
+      cEllipse(ctx, se.cx, se.cy, se.rx, se.ry, null, mainCol, 2.4 - w * 0.8, null, null, (1 - wq) * 0.9);
+    }
+  }
+
+  // 3. 6 Articulated mechanical clamp jaws around the docking bay
+  const clampR = (14.5 + 10.5 * openP) * (1 - lockP) + 14.2 * lockP;
+  const collarPins = [];
+  for (let k = 0; k < 6; k++){
+    const a = Math.PI / 6 + (k * Math.PI) / 3;
+    const ca = Math.cos(a), sa = Math.sin(a);
+    const pIn = P(cu + ca * clampR * 1.12, cv + sa * clampR * 0.92, 4);
+    const pOut = P(cu + ca * (clampR + 6.5) * 1.12, cv + sa * (clampR + 6.5) * 0.92, 10);
+    const pBase = P(cu + ca * (clampR + 9) * 1.12, cv + sa * (clampR + 9) * 0.92, 0);
+    collarPins.push(pIn);
+    // Clamp strut
+    cPoly(ctx, [pBase, pOut, [pIn[0], pIn[1] - 5], [pIn[0], pIn[1] + 2]], 'rgba(10,18,30,.92)', mainCol, 1.4);
+    cEllipse(ctx, pIn[0], pIn[1] - 2, 2.2, 2.2, locked ? '#FFFFFF' : mainCol, null);
+    // Spark flash at the 6 lock teeth right at clamp impact
+    if (locked && lockAge > 0.14 && lockAge < 0.72){
+      const spq = (lockAge - 0.14) / 0.58;
+      cEllipse(ctx, pIn[0], pIn[1] - 3, 2 + spq * 11, 2 + spq * 11, null, '#FFFFFF', 1.4, null, null, 1 - spq);
+    }
+  }
+
+  // 4. Vertical alignment guide rails rising from the socket up to orbital SURF
+  const railZ = Math.max(podZ + podH + 40, 260);
+  for (let k = 0; k < 6; k += 2){
+    const a = Math.PI / 6 + (k * Math.PI) / 3;
+    const g0 = P(cu + Math.cos(a) * 18 * 1.12, cv + Math.sin(a) * 18 * 0.92, 2);
+    const g1 = P(cu + Math.cos(a) * 18 * 1.12, cv + Math.sin(a) * 18 * 0.92, railZ);
+    cLine(ctx, g0[0], g0[1], g1[0], g1[1], mainCol, 1, [3, 6], -t * 18, locked ? 0.18 : 0.36);
+  }
+
+  // 5. Counter-rotating isometric calibration rings hovering in the docking gap
+  if (!locked || lockAge < 0.55){
+    const ringFade = locked ? (1 - lockAge / 0.55) : openP;
+    const midZ = Math.max(18, podZ * 0.52);
+    const r1 = isoHexPts(cu, cv, 24, midZ, t * 1.25);
+    const r2 = isoHexPts(cu, cv, 18, midZ + 12, -t * 1.75);
+    ctx.save(); ctx.globalAlpha *= ringFade;
+    cPoly(ctx, r1, null, '#35D0FF', 1.2, [6, 4], null, 0.75);
+    cPoly(ctx, r2, null, '#FF8A1F', 1.2, [3, 4], null, 0.75);
+    for (let k = 0; k < 6; k++) cEllipse(ctx, r1[k][0], r1[k][1], 2.2, 2.2, '#35D0FF', null);
+    ctx.restore();
+  }
+
+  // 6. Orbital SURF node & heavy umbilical power cable descending into the MCP Pod
+  const sx = SURF[0], sy = SURF[1];
+  const podTopPt = P(cu, cv, podZ + podH + 4);
+  cEllipse(ctx, sx, sy, 52 + pulse * 5, 15 + pulse * 1.5, null, mainCol, 1.1, [3, 4], null, 0.5);
+  cEllipse(ctx, sx, sy, 32, 9.5, null, mainCol, 1.3);
+  cEllipse(ctx, sx, sy, 13, 4.2, mainCol, mainCol, 1, null, 0.35 + 0.25 * pulse);
+  cText(ctx, '外部', sx - 64, sy - 4, FX_FONT_JP, mainCol, 'right');
+  cText(ctx, 'MCP · ' + L.transport, sx + 62, sy - 4, FX_FONT_LBL, mainCol, 'left');
+  if (L.detail) cText(ctx, L.detail, sx + 62, sy + 11, FX_FONT_MONO, '#97A0B1', 'left');
+
+  // Umbilical conduit from SURF to Pod top
+  const cabCol = locked ? mainCol : '#35D0FF';
+  cLine(ctx, sx, sy + 14, podTopPt[0], podTopPt[1], cabCol, locked ? 7 : 5, null, 0, locked ? 0.22 : 0.14);
+  cLine(ctx, sx, sy + 14, podTopPt[0], podTopPt[1], cabCol, 2, [7, 5], -t * (locked ? 68 : 42));
+  const pktN = locked ? 5 : 3;
+  for (let k = 0; k < pktN; k++){
+    const q = (t * (locked ? 1.15 : 0.75) + k / pktN) % 1;
+    cDiamond(ctx, sx + (podTopPt[0] - sx) * q, (sy + 14) + (podTopPt[1] - (sy + 14)) * q, locked ? 4.4 : 3.6, '#FFFFFF', cabCol, 1.1);
+  }
+
+  // 7. 3D Extruded Hexagonal MCP Entry Plug Pod
+  const pod = drawIsoHexPrism(ctx, cu, cv, 13.5, podZ, podZ + podH, podRot, mainCol, coreCol, pulse);
+
+  // 8. 6 Sequential Umbilical Handshake Filaments arcing from terrain collar pins to the pod's 6 sockets
+  if (age > 0.55){
+    for (let k = 0; k < 6; k++){
+      const pinP = clamp01((age - 0.58 - k * 0.11) / 0.24);
+      if (pinP <= 0.01) continue;
+      const a = collarPins[k], b = pod.bot[k];
+      const cx = (a[0] + b[0]) * 0.5 + (a[0] - groundPt[0]) * 0.34 * (1 - lockP * 0.75);
+      const cy = (a[1] + b[1]) * 0.5 + 10 * (1 - lockP);
+      const tx = pinP < 1 ? quadAt(a, [cx, cy], b, pinP) : b;
+      const fCol = locked ? mainCol : (k % 2 === 0 ? '#35D0FF' : '#FF8A1F');
+      ctx.beginPath();
+      ctx.moveTo(a[0], a[1] - 2);
+      ctx.quadraticCurveTo(cx, cy, tx[0], tx[1]);
+      ctx.strokeStyle = fCol;
+      ctx.lineWidth = locked ? 1.8 : 1.5;
+      if (!locked){ ctx.setLineDash([4, 3]); ctx.lineDashOffset = -t * 34; }
+      ctx.stroke();
+      ctx.setLineDash([]); ctx.lineDashOffset = 0;
+      if (pinP >= 1){
+        const pq = (t * 1.4 + k * 0.17) % 1;
+        const pt = quadAt(a, [cx, cy], b, pq);
+        cEllipse(ctx, pt[0], pt[1], 2.4, 2.4, '#FFFFFF', fCol, 0.9);
+      }
+    }
+  }
+
+  // 9. Pod Floating Callout Tag (left side of shaft)
+  const tagX = pod.centerTop[0] - 118, tagY = pod.centerTop[1] + 6;
+  cLine(ctx, pod.centerTop[0] - 42, pod.centerTop[1] + 10, tagX, tagY, mainCol, 1.1, [3, 2], 0, 0.75);
+  cEllipse(ctx, tagX, tagY, 2.6, 2.6, mainCol, '#FFFFFF', 0.8);
+  cText(ctx, locked ? (ok ? '接続完了' : '接続失敗') : '接続中', tagX - 8, tagY - 3, FX_FONT_JP, mainCol, 'right');
+  cText(ctx, L.name, tagX - 8, tagY + 13, '700 13px "Barlow Condensed",sans-serif', '#FFFFFF', 'right');
+
+  // 10. Right-side NERV Harmonic Synch Oscilloscope Telemetry Box
+  const bx = 594, by = 228, bw = 236, bh = 152;
+  ctx.fillStyle = 'rgba(4,10,20,.92)'; ctx.fillRect(bx, by, bw, bh);
+  ctx.strokeStyle = mainCol; ctx.lineWidth = 1.2; ctx.strokeRect(bx, by, bw, bh);
+  // Corner brackets
+  const tk = 9;
+  ctx.beginPath();
+  ctx.moveTo(bx, by + tk); ctx.lineTo(bx, by); ctx.lineTo(bx + tk, by);
+  ctx.moveTo(bx + bw - tk, by); ctx.lineTo(bx + bw, by); ctx.lineTo(bx + bw, by + tk);
+  ctx.moveTo(bx, by + bh - tk); ctx.lineTo(bx, by + bh); ctx.lineTo(bx + tk, by + bh);
+  ctx.moveTo(bx + bw - tk, by + bh); ctx.lineTo(bx + bw, by + bh); ctx.lineTo(bx + bw, by + bh - tk);
+  ctx.strokeStyle = '#FFFFFF'; ctx.lineWidth = 1.6; ctx.stroke();
+  // Connector leader from oscilloscope to shaft
+  cLine(ctx, pod.centerTop[0] + 44, pod.centerTop[1] + 10, bx, by + 32, mainCol, 1.1, [3, 3], -t * 16, 0.65);
+
+  // Header & Synch Ratio
+  cText(ctx, '同調', bx + 11, by + 22, FX_FONT_JP, mainCol, 'left');
+  cText(ctx, 'MCP · ' + L.name, bx + 46, by + 21, FX_FONT_LBL, '#EAE4D6', 'left');
+  cText(ctx, L.transport, bx + bw - 10, by + 21, '700 10px "JetBrains Mono",ui-monospace,monospace', '#35D0FF', 'right');
+  cLine(ctx, bx + 8, by + 30, bx + bw - 8, by + 30, mainCol, 0.8, null, 0, 0.35);
+
+  cText(ctx, 'SYNCH RATIO', bx + 11, by + 48, '700 9.5px "Barlow Condensed",sans-serif', '#97A0B1', 'left');
+  cText(ctx, synch.toFixed(1) + '%', bx + bw - 10, by + 51, '700 20px "JetBrains Mono",ui-monospace,monospace', locked ? mainCol : '#FFFFFF', 'right');
+
+  // Dual-Wave Harmonic Oscilloscope Plot
+  const ox = bx + 10, oy = by + 60, ow = bw - 20, oh = 56, omid = oy + oh * 0.5;
+  ctx.fillStyle = 'rgba(0,0,0,.55)'; ctx.fillRect(ox, oy, ow, oh);
+  ctx.strokeStyle = 'rgba(151,160,177,.25)'; ctx.lineWidth = 0.8; ctx.strokeRect(ox, oy, ow, oh);
+  cLine(ctx, ox, omid, ox + ow, omid, mainCol, 0.7, [2, 3], 0, 0.35);
+  cLine(ctx, ox + ow * 0.5, oy, ox + ow * 0.5, oy + oh, mainCol, 0.7, [2, 3], 0, 0.25);
+
+  const convergence = locked ? (ok ? 1 : 0.05) : clamp01(hP);
+  const phaseGap = (1 - convergence) * 2.25;
+  const freqGap = (1 - convergence) * 0.45;
+  const amp = 18;
+  const drawWave = (stroke, lw, phaseOff, freqMul, noise, alpha) => {
+    ctx.save(); ctx.globalAlpha *= alpha;
+    ctx.beginPath();
+    for (let x = 0; x <= ow; x += 3){
+      const nx = x / ow;
+      const env = Math.sin(nx * Math.PI);
+      const y = omid + Math.sin(nx * Math.PI * 4 * freqMul - t * 6.5 + phaseOff) * amp * env
+        + Math.sin(nx * Math.PI * 11 + t * 14) * noise * env;
+      if (x === 0) ctx.moveTo(ox + x, y); else ctx.lineTo(ox + x, y);
+    }
+    ctx.strokeStyle = stroke; ctx.lineWidth = lw; ctx.stroke();
+    ctx.restore();
+  };
+  if (locked && ok){
+    drawWave('#39FF88', 5, 0, 1, 0, 0.25);
+    drawWave('#39FF88', 2.2, 0, 1, 0, 1);
+    drawWave('#FFFFFF', 0.9, 0, 1, 0, 0.85);
+  } else if (locked && !ok){
+    drawWave('#FF2A2A', 2, 0.4, 1.35, 8, 0.95);
+    drawWave('#FF8A1F', 1.4, -1.7, 0.7, 6, 0.75);
+  } else {
+    drawWave('#35D0FF', 1.8, 0, 1, (1 - convergence) * 3.5, 0.95);
+    drawWave('#FF8A1F', 1.6, phaseGap, 1 + freqGap, (1 - convergence) * 4.5, 0.88);
+    if (convergence > 0.72) drawWave('#39FF88', 1.4, phaseGap * 0.3, 1, 0, (convergence - 0.72) / 0.28 * 0.8);
+  }
+
+  // Protocol phase readout footer
+  const stageTxt = locked
+    ? (ok ? '接続完了 · LINK ESTABLISHED' : '接続失敗 · HANDSHAKE FAILED')
+    : hP < 0.26 ? '01 · RESOLVE ENDPOINT'
+    : hP < 0.52 ? '02 · TLS / TRANSPORT INIT'
+    : hP < 0.78 ? '03 · AUTH & CAPABILITIES'
+    : '04 · TOOLS/LIST SYNCH';
+  cText(ctx, stageTxt, bx + 11, by + 132, '700 10.5px "Barlow Condensed",sans-serif', mainCol, 'left');
+  // Mini 4-step progress ticks
+  const stepsDone = locked ? (ok ? 4 : 1) : Math.min(4, Math.floor(hP * 4) + 1);
+  for (let s = 0; s < 4; s++){
+    ctx.fillStyle = s < stepsDone ? mainCol : 'rgba(151,160,177,.25)';
+    ctx.fillRect(bx + 11 + s * 54, by + 140, 48, 3);
+  }
+
+  ctx.restore();
+  return true;
+}
+
 function tfxTick(t){
   if (reduced) return;
   const active = !!(TFX.layer || TFX.uplink || TFX.drones.size);
@@ -5789,6 +6122,7 @@ function tfxTick(t){
     if (TFX.layer.kind === 'maze') keep = drawMazeLayer(ctx, TFX.layer, now, t);
     else if (TFX.layer.kind === 'tree') keep = drawTreeLayer(ctx, TFX.layer, now, t);
     else if (TFX.layer.kind === 'git') keep = drawGitLayer(ctx, TFX.layer, now, t);
+    else if (TFX.layer.kind === 'mcp') keep = drawMcpConnectLayer(ctx, TFX.layer, now, t);
     if (!keep) TFX.layer = null; else drew = true;
   }
   if (TFX.uplink){

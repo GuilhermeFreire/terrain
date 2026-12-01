@@ -39,27 +39,155 @@ const MIME = {
   '.pdf': 'application/pdf', '.parquet': 'application/octet-stream', '.geojson': 'application/geo+json',
 };
 
-// --- repo shape for the map: file counts per directory (git), recent hot files for a new session ----
+// --- multi-terrain root discovery & directory maps (git repos, projects, and plain folders) --------
+const SKIP_DIRS = new Set(['.git', 'node_modules', '.venv', 'venv', '__pycache__', '.pytest_cache', '.mypy_cache', '.next', '.nuxt', 'dist', 'build', 'target', '.cache', '.turbo', '.idea', '.DS_Store']);
+const PROJECT_MARKERS = ['package.json', 'pyproject.toml', 'Cargo.toml', 'go.mod', 'Makefile', 'CMakeLists.txt', 'pom.xml', 'build.gradle', 'Gemfile', 'composer.json', 'setup.py', '.agents', '.claude'];
+const BROAD_PARENTS = new Set(['/', '/Users', '/home', HOME, path.join(HOME, 'Documents')]);
+const IGNORE_PREFIXES = ['/dev', '/proc', '/sys', '/etc', '/usr', '/bin', '/sbin', '/var', '/System', '/Library', '/private/var', '/private/tmp', '/tmp', path.join(HOME, '.claude-ui'), path.join(HOME, '.gemini', 'antigravity-cli'), path.join(HOME, '.claude', 'projects')];
+
+function isIgnoredPath(abs) {
+  if (!abs || !abs.startsWith('/')) return true;
+  const clean = abs.replace(/\/+$/, '') || '/';
+  if (BROAD_PARENTS.has(clean)) return true;
+  for (const pre of IGNORE_PREFIXES) {
+    if (clean === pre || clean.startsWith(pre + '/')) return true;
+  }
+  return false;
+}
+
+function commonAncestor(a, b) {
+  const pa = a.split('/').filter(Boolean), pb = b.split('/').filter(Boolean);
+  const out = [];
+  for (let i = 0; i < Math.min(pa.length, pb.length); i++) {
+    if (pa[i] !== pb[i]) break;
+    out.push(pa[i]);
+  }
+  return '/' + out.join('/');
+}
+function pathDepth(p) { return p.split('/').filter(Boolean).length; }
+
+const mainlandCache = new Map();
+function findMainland(absPath) {
+  let startDir = absPath;
+  try {
+    const st = fs.statSync(absPath);
+    if (!st.isDirectory()) startDir = path.dirname(absPath);
+  } catch {
+    startDir = path.dirname(absPath);
+  }
+  startDir = path.resolve(startDir);
+  if (isIgnoredPath(startDir)) return null;
+
+  const now = Date.now();
+  const cached = mainlandCache.get(startDir);
+  if (cached && now - cached.at < 60000) return cached.res;
+
+  // 1) Git root is the strongest signal for the "main land" of any file path
+  let cur = startDir;
+  for (let i = 0; i < 14 && cur && cur !== '/' && cur !== HOME && cur !== '/Users' && cur !== '/home'; i++) {
+    try {
+      if (fs.existsSync(path.join(cur, '.git'))) {
+        const res = { root: cur, kind: 'git' };
+        mainlandCache.set(startDir, { at: now, res });
+        return res;
+      }
+    } catch {}
+    const parent = path.dirname(cur);
+    if (parent === cur) break;
+    cur = parent;
+  }
+
+  // 2) No git root: check common project/workspace root markers
+  cur = startDir;
+  for (let i = 0; i < 6 && cur && !BROAD_PARENTS.has(cur); i++) {
+    for (const mk of PROJECT_MARKERS) {
+      try {
+        if (fs.existsSync(path.join(cur, mk))) {
+          const res = { root: cur, kind: 'project' };
+          mainlandCache.set(startDir, { at: now, res });
+          return res;
+        }
+      } catch {}
+    }
+    const parent = path.dirname(cur);
+    if (parent === cur) break;
+    cur = parent;
+  }
+
+  // 3) Fallback: start from the file's directory (may dynamically expand to common ancestor later)
+  const res = { root: startDir, kind: 'dir' };
+  mainlandCache.set(startDir, { at: now, res });
+  return res;
+}
+
+async function scanDirCounts(root, maxFiles = 3500) {
+  const counts = new Map();
+  let seen = 0, rootFiles = 0;
+  const walk = async (dir, rel, depth) => {
+    if (depth > 4 || seen >= maxFiles) return;
+    let ents;
+    try { ents = await fs.promises.readdir(dir, { withFileTypes: true }); } catch { return; }
+    for (const ent of ents) {
+      if (seen >= maxFiles) break;
+      const name = ent.name;
+      if (!name || SKIP_DIRS.has(name)) continue;
+      if (ent.isDirectory()) {
+        if (name.startsWith('.') && depth > 1) continue;
+        const subRel = rel ? `${rel}/${name}` : name;
+        await walk(path.join(dir, name), subRel, depth + 1);
+      } else if (ent.isFile() || ent.isSymbolicLink()) {
+        seen++;
+        if (!rel) rootFiles++;
+        else {
+          const parts = rel.split('/');
+          for (let d = 1; d <= parts.length && d <= 4; d++) {
+            const k = parts.slice(0, d).join('/');
+            counts.set(k, (counts.get(k) || 0) + 1);
+          }
+        }
+      }
+    }
+  };
+  await walk(root, '', 1);
+  if (rootFiles > 0 && !counts.size) counts.set('.', rootFiles);
+  return counts;
+}
+
 const repoCache = new Map();
-function repoInfo(cwd) {
+function repoInfo(cwd, kind, onReady) {
   let r = repoCache.get(cwd);
   const now = Date.now();
-  if (!r) { r = { counts: null, hot: null, at: 0, hotAt: 0, busy: false }; repoCache.set(cwd, r); }
+  if (!r) { r = { counts: null, hot: null, branch: null, at: 0, hotAt: 0, busy: false, waiters: [] }; repoCache.set(cwd, r); }
+  if (onReady && !r.counts) r.waiters.push(onReady);
+  const flush = () => { const ws = r.waiters.splice(0); for (const fn of ws) try { fn(); } catch {} };
+  const isGit = kind === 'git' || (kind == null && (() => { try { return fs.existsSync(path.join(cwd, '.git')); } catch { return false; } })());
   if (!r.busy && now - r.at > 60000) {
     r.busy = true;
-    execFile('git', ['-C', cwd, 'ls-files', '-z', '--cached', '--others', '--exclude-standard'], { maxBuffer: 256 << 20 }, (err, out) => {
-      r.busy = false; r.at = Date.now();
-      if (err) { r.counts = new Map(); return; }
-      const counts = new Map();
-      for (const f of out.split('\0')) {
-        if (!f) continue;
-        const parts = f.split('/');
-        for (let d = 1; d < parts.length && d <= 4; d++) { const k = parts.slice(0, d).join('/'); counts.set(k, (counts.get(k) || 0) + 1); }
-      }
-      r.counts = counts;
-    });
+    if (isGit) {
+      execFile('git', ['-C', cwd, 'ls-files', '-z', '--cached', '--others', '--exclude-standard'], { maxBuffer: 256 << 20 }, (err, out) => {
+        r.busy = false; r.at = Date.now();
+        if (err) { scanDirCounts(cwd).then(c => { r.counts = c; flush(); }).catch(() => { r.counts = new Map(); flush(); }); return; }
+        const counts = new Map();
+        let rootFiles = 0;
+        for (const f of out.split('\0')) {
+          if (!f) continue;
+          const parts = f.split('/');
+          if (parts.length === 1) { rootFiles++; continue; }
+          for (let d = 1; d < parts.length && d <= 4; d++) { const k = parts.slice(0, d).join('/'); counts.set(k, (counts.get(k) || 0) + 1); }
+        }
+        if (rootFiles > 0 && !counts.size) counts.set('.', rootFiles);
+        r.counts = counts;
+        flush();
+      });
+      execFile('git', ['-C', cwd, 'rev-parse', '--abbrev-ref', 'HEAD'], { timeout: 2500 }, (err, out) => {
+        if (!err && out) { r.branch = out.trim(); flush(); }
+      });
+    } else {
+      scanDirCounts(cwd).then(counts => { r.busy = false; r.at = Date.now(); r.counts = counts; flush(); })
+        .catch(() => { r.busy = false; r.at = Date.now(); r.counts = new Map(); flush(); });
+    }
   }
-  if (now - r.hotAt > 300000) {
+  if (isGit && now - r.hotAt > 300000) {
     r.hotAt = now;
     execFile('git', ['-C', cwd, 'log', '--since=14.days', '--name-only', '--format='], { maxBuffer: 64 << 20 }, (err, out) => {
       if (err) return;
@@ -72,20 +200,30 @@ function repoInfo(cwd) {
 }
 
 function dirTree(counts, keep) {
-  if (!counts || !counts.size) return [];
+  const map = new Map(counts || []);
   const need = new Set();
-  for (const p of keep) { const parts = p.split('/'); for (let d = 1; d < parts.length && d <= 3; d++) need.add(parts.slice(0, d).join('/')); }
+  for (const p of keep || []) {
+    if (!p || p === '.') continue;
+    const parts = p.split('/');
+    for (let d = 1; d < parts.length && d <= 4; d++) {
+      const k = parts.slice(0, d).join('/');
+      need.add(k);
+      if (!map.has(k)) map.set(k, 1);
+    }
+  }
+  if (!map.size) return [];
   const kids = (prefix, depth) => {
     const out = [];
-    for (const [k, n] of counts) {
+    for (const [k, n] of map) {
+      if (k === '.') { if (depth === 1 && !prefix) out.push({ path: '.', files: n }); continue; }
       if (k.split('/').length !== depth) continue;
       if (prefix && !k.startsWith(prefix + '/')) continue;
       if (depth > 1 && !need.has(k)) continue;
       out.push({ path: k, files: n });
     }
     out.sort((a, b) => b.files - a.files);
-    const list = depth === 1 ? out.filter((d, i) => i < 9 || need.has(d.path)) : out.slice(0, 4);
-    for (const d of list) { const c = kids(d.path, depth + 1); if (c.length && depth < 3) d.children = c; }
+    const list = depth === 1 ? out.filter((d, i) => i < 9 || need.has(d.path)) : out.slice(0, 5);
+    for (const d of list) { if (d.path === '.') continue; const c = kids(d.path, depth + 1); if (c.length && depth < 4) d.children = c; }
     return list;
   };
   return kids('', 1);
@@ -137,6 +275,7 @@ class Session {
     this._agyOpenTools = [];
     this.title = null; this.permissionMode = null; this.model = null; this.branch = null; this.effort = null;
     this.context = 0; this.todos = []; this.agents = []; this.bg = []; this.touched = new Map();
+    this.terrains = new Map(); this._terrainSeq = 0;
     this.linesAdded = 0; this.linesRemoved = 0; this.firstMs = null; this.lastMs = null;
     this.images = []; this.imgData = new Map();
     this.prRefs = new Map();
@@ -219,14 +358,209 @@ class Session {
 
   push(ev) { ev.rev = 1; ev.at = ev.at || this.lastMs || Date.now(); this.events.push(ev); this.mark(this.events.length - 1); return ev; }
   mark(i) { this.changedFrom = Math.min(this.changedFrom, i); this.rev++; }
+
+  resolveAbsPath(p) {
+    if (!p) return null;
+    let s = String(p).trim().replace(/^file:\/\//i, '').replace(/\\ /g, ' ');
+    s = s.replace(/[.,;:'"`)\]]+$/, '');
+    if (!s) return null;
+    if (s === '~') s = HOME;
+    else if (s.startsWith('~/')) s = path.join(HOME, s.slice(2));
+    else if (!path.isAbsolute(s)) {
+      if (!this.cwd) return null;
+      s = path.resolve(this.cwd, s);
+    }
+    return path.resolve(s);
+  }
+
+  ensurePrimaryTerrain() {
+    if (!this.cwd) return null;
+    const absCwd = path.resolve(this.cwd);
+    for (const t of this.terrains.values()) if (t.primary) return t;
+    const ml = findMainland(absCwd) || { root: absCwd, kind: 'dir' };
+    // Keep starting cwd itself as the primary root if it's already a git/project root or cwd
+    const root = ml.kind === 'git' ? ml.root : absCwd;
+    const existing = this.terrains.get(root);
+    if (existing) { existing.primary = true; return existing; }
+    const t = { root, kind: ml.kind, primary: true, order: ++this._terrainSeq, lastSeq: 0, ops: 0, touched: new Map() };
+    this.terrains.set(root, t);
+    return t;
+  }
+
+  _expandTerrainRoot(t, newRoot, newKind) {
+    const oldRoot = t.root;
+    if (newRoot === oldRoot) return t;
+    const prefix = path.relative(newRoot, oldRoot);
+    if (!prefix || prefix.startsWith('..')) return t;
+    this.terrains.delete(oldRoot);
+    const rekeyed = new Map();
+    for (const [k, v] of t.touched) {
+      const nk = k === '.' ? prefix : `${prefix}/${k}`;
+      rekeyed.set(nk, Object.assign({}, v, { path: nk }));
+    }
+    t.root = newRoot;
+    if (newKind) t.kind = newKind;
+    t.touched = rekeyed;
+    this.terrains.set(newRoot, t);
+    return t;
+  }
+
+  ensureTerrainFor(absPath) {
+    if (!absPath || isIgnoredPath(absPath)) return null;
+    this.ensurePrimaryTerrain();
+
+    // 1) Already inside an existing terrain? Pick the deepest matching one.
+    let best = null;
+    for (const t of this.terrains.values()) {
+      if (absPath === t.root || absPath.startsWith(t.root + '/')) {
+        if (!best || t.root.length > best.root.length) best = t;
+      }
+    }
+    if (best) return best;
+
+    // 2) Resolve mainland (git root -> project marker -> immediate dir)
+    const ml = findMainland(absPath);
+    if (!ml) return null;
+    if (this.terrains.has(ml.root)) return this.terrains.get(ml.root);
+
+    // 3) If a newly discovered git/project root encloses an existing plain-dir terrain, expand & absorb it
+    if (ml.kind !== 'dir') {
+      for (const t of [...this.terrains.values()]) {
+        if (!t.primary && t.kind === 'dir' && t.root.startsWith(ml.root + '/')) {
+          return this._expandTerrainRoot(t, ml.root, ml.kind);
+        }
+      }
+    }
+
+    // 4) Dynamic neighbor/parent expansion for plain directories:
+    //    if an agent started in a specific subfolder and expands to sibling/parent folders, grow the terrain upward
+    if (ml.kind === 'dir') {
+      for (const t of [...this.terrains.values()]) {
+        if (t.kind !== 'dir') continue;
+        const lca = commonAncestor(t.root, ml.root);
+        if (!lca || BROAD_PARENTS.has(lca) || isIgnoredPath(lca)) continue;
+        const dOld = pathDepth(t.root) - pathDepth(lca);
+        const dNew = pathDepth(ml.root) - pathDepth(lca);
+        if (dOld <= 2 && dNew <= 2) {
+          return this._expandTerrainRoot(t, lca, 'dir');
+        }
+      }
+    }
+
+    const t = { root: ml.root, kind: ml.kind, primary: false, order: ++this._terrainSeq, lastSeq: 0, ops: 0, touched: new Map() };
+    this.terrains.set(ml.root, t);
+    return t;
+  }
+
   touch(p, kind, by = 'main') {
     if (!p) return;
+    const abs = this.resolveAbsPath(p);
+    if (abs) {
+      const T = this.ensureTerrainFor(abs);
+      if (T) {
+        const seq = this.events.length;
+        T.lastSeq = Math.max(T.lastSeq, seq);
+        T.ops++;
+        const rel = path.relative(T.root, abs);
+        if (rel && rel !== '.' && !rel.startsWith('..')) {
+          let isDir = false;
+          try { isDir = fs.statSync(abs).isDirectory(); } catch {}
+          if (!isDir) {
+            const cur = T.touched.get(rel) || { path: rel, events: [], by, last: 0 };
+            if (by !== 'main') cur.by = by;
+            cur.events.push(kind);
+            cur.last = seq;
+            T.touched.set(rel, cur);
+          }
+        }
+      }
+    }
+    // Keep primary cwd `this.touched` updated for legacy/carryover compatibility
     const r = this.rel(p);
     if (!r || r.startsWith('/') || r.startsWith('~')) return;
     const t = this.touched.get(r) || { path: r, events: [], by, last: 0 };
     if (by !== 'main') t.by = by;
     t.events.push(kind); t.last = this.events.length;
     this.touched.set(r, t);
+  }
+
+  noteCommandPaths(cmd) {
+    if (!cmd) return;
+    const s = String(cmd);
+    const hits = new Set();
+    // 1) Explicit `cd <dir>` and `git -C <dir>`
+    for (const m of s.matchAll(/\b(?:cd|pushd)\s+(?:"([^"]+)"|'([^']+)'|([^\s;&|]+))/g)) {
+      const dir = m[1] || m[2] || m[3];
+      if (dir && dir !== '-' && !dir.startsWith('$')) hits.add(dir);
+    }
+    for (const m of s.matchAll(/\bgit\s+(?:-\w+\s+)*-C\s+(?:"([^"]+)"|'([^']+)'|([^\s;&|]+))/g)) {
+      const dir = m[1] || m[2] || m[3];
+      if (dir && !dir.startsWith('$')) hits.add(dir);
+    }
+    // 2) Absolute paths under HOME (or ~/) referenced in the command
+    for (const m of s.matchAll(/(?:^|[\s"'(=:])((?:\/(?:Users|home)\/|~\/)[^\s"'`;&|<>]+)/g)) {
+      hits.add(m[1]);
+    }
+    for (const raw of hits) {
+      const abs = this.resolveAbsPath(raw);
+      if (!abs || isIgnoredPath(abs)) continue;
+      try {
+        if (fs.existsSync(abs)) this.touch(abs, 'bash');
+      } catch {}
+    }
+  }
+
+  buildTerrainsView() {
+    const primary = this.ensurePrimaryTerrain();
+    // Merge carriedTouched into primary terrain if present (after engine hot-swap)
+    const carried = this.carriedTouched;
+    const list = [...this.terrains.values()];
+    // Keep primary + up to 5 most recently active other terrains
+    const others = list.filter(t => !t.primary).sort((a, b) => b.lastSeq - a.lastSeq || a.order - b.order).slice(0, 5);
+    others.sort((a, b) => a.order - b.order);
+    const kept = primary ? [primary, ...others] : others;
+
+    let active = primary || kept[0] || null;
+    for (const t of kept) {
+      if (!active || t.lastSeq > active.lastSeq) active = t;
+    }
+
+    const terrains = kept.map(t => {
+      const ri = repoInfo(t.root, t.kind, () => { this.rev++; this.hub.changed(this); });
+      const tMap = new Map();
+      if (t.primary && carried && carried.size) {
+        for (const [k, v] of carried) tMap.set(k, { path: v.path, events: v.events.slice(), by: v.by, last: v.last });
+      }
+      for (const [k, v] of t.touched) {
+        const cur = tMap.get(k);
+        if (cur) { cur.events = cur.events.concat(v.events); cur.last = this.carriedEvents.length + v.last; }
+        else tMap.set(k, { path: v.path, events: v.events.slice(), by: v.by, last: this.carriedEvents.length + v.last });
+      }
+      const recent = [...tMap.values()].sort((a, b) => b.last - a.last).slice(0, 14);
+      const touched = recent.map(x => ({ path: x.path, events: x.events.slice(-6), by: x.by }));
+      const dirs = dirTree(ri.counts, touched.map(x => x.path).concat((ri.hot || []).map(h => h.path)));
+      const survey = touched.length ? null : (ri.hot && ri.hot.length ? { window: '14 days', hot: ri.hot, trails: [] } : null);
+      return {
+        id: t.root,
+        name: path.basename(t.root) || t.root,
+        root: tilde(t.root),
+        absRoot: t.root,
+        kind: t.kind,
+        branch: ri.branch || (t.primary ? this.branch : null) || null,
+        primary: !!t.primary,
+        lastSeq: t.lastSeq,
+        ops: t.ops || touched.reduce((a, x) => a + x.events.length, 0),
+        dirs,
+        touched,
+        survey,
+      };
+    });
+
+    const activeView = terrains.find(t => active && t.id === active.root) || terrains[0] || {
+      id: this.cwd || '', name: path.basename(this.cwd || ''), root: tilde(this.cwd || ''), absRoot: this.cwd || '',
+      kind: 'dir', branch: this.branch || null, primary: true, lastSeq: 0, ops: 0, dirs: [], touched: [], survey: null,
+    };
+    return { terrains, activeTerrainId: activeView.id, activeRepo: activeView };
   }
 
   unqueue(text) {
@@ -571,9 +905,7 @@ class Session {
     const cw = st.context_window || {};
     const used = cw.total_input_tokens != null ? cw.total_input_tokens + (cw.total_output_tokens || 0) : this.context;
     const win = cw.context_window_size || (/\[1m\]/.test(this.model || '') || used > 200000 ? 1000000 : 200000);
-    const repo = repoInfo(this.cwd);
-    const recent = [...this.mergedTouched().values()].sort((a, b) => b.last - a.last).slice(0, 14);
-    const touched = recent.map(t => ({ path: t.path, events: t.events.slice(-6), by: t.by }));
+    const { terrains, activeTerrainId, activeRepo } = this.buildTerrainsView();
     const rl = st.rate_limits || {};
     const limit = (x, label) => x && x.used_percentage != null ? {
       label,
@@ -596,7 +928,7 @@ class Session {
         engineSessions: this.engineSessionsMeta(),
         engines: listPublicEngines(),
         title: this.title || this.carriedTitle || reg.name || 'New session', name: reg.name,
-        cwd: tilde(this.cwd), branch: this.branch || '—',
+        cwd: tilde(this.cwd), absCwd: this.cwd, branch: this.branch || '—',
         model: this.engine.prettyModel(this.model), modelId: this.model, effort: this.effort || '',
         permissionMode: this.permissionMode || 'default', permissionModes: this.engine.modes,
         version: reg.version, latestVersion: latestInstalled, status: reg.status || 'idle', wrapped: !!this.conn,
@@ -619,11 +951,17 @@ class Session {
       backgroundTasks: this.bg.slice(-8).map(b => Object.assign({}, b, { seconds: b.startMs ? Math.round(((b.status === 'running' || b.status === 'watching' ? now : b.endMs || b.startMs)) - b.startMs) / 1000 : 0 })),
       mcpServers: this.listMcp(),
       repo: {
-        name: path.basename(this.cwd || ''),
-        dirs: dirTree(repo.counts, touched.map(t => t.path).concat((repo.hot || []).map(h => h.path))),
-        touched,
-        survey: touched.length ? null : { window: '14 days', hot: repo.hot || [], trails: [] },
+        name: activeRepo.name,
+        root: activeRepo.root,
+        absRoot: activeRepo.absRoot,
+        kind: activeRepo.kind,
+        branch: activeRepo.branch,
+        dirs: activeRepo.dirs,
+        touched: activeRepo.touched,
+        survey: activeRepo.survey,
       },
+      terrains,
+      activeTerrainId,
       checkpoints: evs.filter(e => e.kind === 'user' && !e.slash).slice(-12).map(e => ({ ts: e.ts, at: e.at, label: clip(e.text.replace(/\s+/g, ' '), 60) })),
       permissionRequest: p && p.kind === 'permission' ? (() => {
         const box = this.screen ? this.screen.confirmBox() : null;

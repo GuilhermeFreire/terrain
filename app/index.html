@@ -1270,6 +1270,37 @@ body[data-state=menu] #menu{display:block}
 .pane.side .fcode{font-size:10.5px;line-height:1.4}
 .pane.side .fline{grid-template-columns:34px minmax(0,1fr)}
 .pane.side .pbtn[data-pa=togglemd],.pane.side .pbtn[data-pa=copy],.pane.side .pbtn[data-pa=reload],.pane.side .flbadge{display:none}
+/* ---------- multi-terrain minimized corner maps & swap animation ---------- */
+.tdock{position:absolute;right:12px;bottom:76px;z-index:9;display:flex;flex-direction:column;align-items:flex-end;gap:6px;pointer-events:none;max-height:calc(100% - 170px);overflow-y:auto;scrollbar-width:none}
+.tdock:empty{display:none}
+#stage.side .tdock,.tdock.off{display:none}
+.td-h{pointer-events:auto;display:flex;align-items:center;gap:6px;font:700 9.5px/1 var(--cond);letter-spacing:.16em;color:var(--dim);text-transform:uppercase}
+.td-h b{font:600 12.5px/1 var(--jp);color:var(--green);letter-spacing:.06em}
+.td-auto{padding:2px 6px;border:1px solid var(--cyan);background:rgba(53,208,255,.12);color:var(--cyan);font:700 9.5px/1 var(--cond);letter-spacing:.14em;cursor:pointer}
+.td-auto:hover{background:rgba(53,208,255,.26);color:#fff}
+.tmini{pointer-events:auto;position:relative;width:158px;padding:5px 6px 4px;text-align:left;background:rgba(4,10,20,.9);border:1px solid rgba(var(--accent-rgb),.36);box-shadow:0 8px 24px rgba(0,0,0,.65);cursor:pointer;transition:transform .16s ease,border-color .16s ease,box-shadow .16s ease}
+.tmini::before,.tmini::after{content:"";position:absolute;width:6px;height:6px;border:1px solid var(--green);pointer-events:none}
+.tmini::before{top:-1px;left:-1px;border-right:0;border-bottom:0}
+.tmini::after{bottom:-1px;right:-1px;border-left:0;border-top:0}
+.tmini:hover{transform:translateX(-3px);border-color:var(--cyan);box-shadow:0 0 18px rgba(53,208,255,.25),0 10px 26px rgba(0,0,0,.75)}
+.tmini:hover::before,.tmini:hover::after{border-color:var(--cyan)}
+.tmini.agent-here{border-color:rgba(57,255,136,.78);box-shadow:0 0 16px rgba(57,255,136,.22),0 8px 24px rgba(0,0,0,.65)}
+.tm-h{display:flex;align-items:center;gap:5px;margin-bottom:2px;font:700 10.5px/1.1 var(--cond);letter-spacing:.11em;color:var(--cream)}
+.tm-k{flex:none;color:var(--cyan);font-size:10px}
+.tm-n{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;flex:1}
+.tm-live{flex:none;display:inline-flex;align-items:center;gap:3px;font:700 8.5px/1 var(--cond);letter-spacing:.12em;color:var(--green)}
+.tm-live i{width:5px;height:5px;background:var(--green);box-shadow:0 0 6px var(--green);animation:pulse 1.4s ease-in-out infinite}
+.tm-svg{display:block;width:144px;height:64px;margin:0 auto;overflow:visible}
+.tm-f{display:flex;align-items:center;justify-content:space-between;margin-top:2px;font:600 9px/1 var(--mono);color:var(--dim2)}
+.tm-sw{font:700 9px/1 var(--cond);letter-spacing:.14em;color:var(--dim);transition:color .14s}
+.tmini:hover .tm-sw{color:var(--cyan)}
+.tswap{position:absolute;left:50%;top:14px;transform:translateX(-50%) translateY(-6px);z-index:11;pointer-events:none;opacity:0;display:inline-flex;align-items:center;gap:8px;padding:5px 12px;border:1px solid var(--cyan);background:rgba(4,10,20,.94);box-shadow:0 0 22px rgba(53,208,255,.32);transition:opacity .22s ease,transform .22s ease}
+.tswap.on{opacity:1;transform:translateX(-50%) translateY(0)}
+.tswap .jp{font:600 16px/1 var(--jp);color:var(--cyan);letter-spacing:.1em}
+.tswap .en{font:700 11px/1 var(--cond);letter-spacing:.16em;color:#fff;text-transform:uppercase}
+.tswap .rt{font:500 10.5px/1 var(--mono);color:var(--dim)}
+#terrainL.swapping{animation:tSwapIn .3s cubic-bezier(.2,.75,.15,1)}
+@keyframes tSwapIn{0%{opacity:.55;transform:scale(.975);filter:brightness(1.25)}100%{opacity:1;transform:none;filter:none}}
 </style>
 </head>
 <body data-state="running">
@@ -1303,6 +1334,8 @@ body[data-state=menu] #menu{display:block}
           <div class="hud tr" id="hudTR"></div>
           <div class="hud bl" id="hudBL"></div>
           <div class="hud br" id="hudBR"></div>
+          <div id="terrainDock" class="tdock" aria-label="Other terrains"></div>
+          <div id="terrainSwapTag" class="tswap" aria-hidden="true"></div>
         </div></div>
         <div id="scan"></div>
         <div id="wipe"><b></b></div>
@@ -2532,6 +2565,147 @@ const f1 = n => n.toFixed(1);
 const poly = pts => pts.map(p => f1(p[0]) + ',' + f1(p[1])).join(' ');
 const under = (p, d) => p === d || p.startsWith(d + '/');
 let touched = [], districts = [], towers = {};
+let terrainPinned = null, renderedTerrainId = null, lastTerrainDockSig = '', tSwapT = null;
+
+function getTerrains(){
+  if (!F) return [];
+  if (Array.isArray(F.terrains) && F.terrains.length) return F.terrains;
+  if (F.repo) return [Object.assign({ id:F.repo.absRoot || F.repo.name || 'primary', name:F.repo.name, root:F.meta.cwd, absRoot:F.meta.absCwd || '', kind:'git', branch:F.meta.branch, primary:true, lastSeq:0, ops:0 }, F.repo)];
+  return [];
+}
+function curTerrain(){
+  const list = getTerrains();
+  if (!list.length) return null;
+  if (terrainPinned){
+    const hit = list.find(t => t.id === terrainPinned);
+    if (hit) return hit;
+    terrainPinned = null;
+  }
+  return list.find(t => t.id === F.activeTerrainId) || list[0];
+}
+function toAbsFromTool(raw){
+  if (!raw) return null;
+  const p = String(raw).trim().replace(/^file:\/\//i, '').replace(/\\ /g, ' ');
+  if (!p) return null;
+  if (p.startsWith('/')) return p;
+  if (p.startsWith('~/')) return p;
+  const baseAbs = (F && F.meta && F.meta.absCwd) || '';
+  return baseAbs ? baseAbs.replace(/\/$/, '') + '/' + p.replace(/^\.\//, '') : p;
+}
+function relToTerrain(raw, T){
+  if (!raw) return null;
+  T = T || curTerrain();
+  const absRoot = T && T.absRoot;
+  if (!absRoot) return String(raw).replace(/^\.\//, '').replace(/\/$/, '');
+  const abs = toAbsFromTool(raw);
+  if (!abs) return null;
+  if (abs === absRoot) return '';
+  if (abs.startsWith(absRoot + '/')) return abs.slice(absRoot.length + 1).replace(/\/$/, '');
+  if (T.root && abs.startsWith(T.root + '/')) return abs.slice(T.root.length + 1).replace(/\/$/, '');
+  return null;
+}
+function findTerrainForEvent(ev){
+  const list = getTerrains();
+  if (list.length <= 1 || !ev || ev.kind !== 'tool') return null;
+  const i = ev.input || {};
+  const raw = i.file_path || i.path || i.notebook_path || '';
+  if (!raw) return null;
+  let best = null;
+  for (const t of list){
+    const r = relToTerrain(raw, t);
+    if (r != null && (!best || (t.absRoot || '').length > (best.absRoot || '').length)) best = t;
+  }
+  return best;
+}
+function animateTerrainSwap(T){
+  if (!T || reduced) return;
+  const tl = $('#terrainL');
+  if (tl){ tl.classList.remove('swapping'); void tl.offsetWidth; tl.classList.add('swapping'); }
+  const tag = $('#terrainSwapTag');
+  if (tag){
+    const glyph = T.kind === 'git' ? '⎇' : T.kind === 'project' ? '◈' : '▤';
+    tag.innerHTML = `<span class="jp">地形切替</span><span class="en">${glyph} ${esc(T.name)}</span><span class="rt">${esc(T.root || '')}</span>`;
+    tag.classList.add('on');
+    clearTimeout(tSwapT);
+    tSwapT = setTimeout(() => tag.classList.remove('on'), 1800);
+  }
+}
+function swapTerrain(id, pin){
+  const list = getTerrains();
+  const hit = list.find(t => t.id === id);
+  if (!hit) return;
+  terrainPinned = pin ? hit.id : null;
+  lastMapSig = '';
+  lastTerrainDockSig = '';
+  if (F) render();
+}
+function miniTerrainSvg(T){
+  const mTouched = (T.touched && T.touched.length) ? T.touched : ((T.survey && T.survey.hot) || []).map(h => ({ path:h.path, events:['commit'] }));
+  const mDirs = [];
+  const mw = d => Math.max(Math.pow(d.files, 0.65), 8) * (1 + 1.3 * mTouched.filter(t => under(t.path, d.path)).length);
+  const lay = (kids, rect, depth) => {
+    const items = (kids || []).map(d => ({ d, w:mw(d) }));
+    squarify(items, rect).forEach(it => {
+      if (!it.d) return;
+      const g = depth === 0 ? 1.8 : 1;
+      const rr = { x:it.rect.x + g / 2, y:it.rect.y + g / 2, w:Math.max(1, it.rect.w - g), h:Math.max(1, it.rect.h - g) };
+      mDirs.push({ path:it.d.path, depth, rect:rr, hot:mTouched.some(t => under(t.path, it.d.path)) });
+    });
+  };
+  lay(T.dirs || [], { x:0, y:0, w:U, h:V }, 0);
+  const kx = 0.72, ky = 0.34, ox = 72 - (U - V) * 0.5 * kx, oy = 10;
+  const Pm = (u, v, z) => [ox + (u - v) * kx, oy + (u + v) * ky - (z || 0)];
+  const mp = pts => pts.map(p => p[0].toFixed(1) + ',' + p[1].toFixed(1)).join(' ');
+  let out = `<polygon points="${mp([Pm(0,0),Pm(U,0),Pm(U,V),Pm(0,V)])}" fill="rgba(57,255,136,.04)" stroke="rgba(57,255,136,.42)" stroke-width="0.9"/>`;
+  for (const d of mDirs){
+    const r = d.rect;
+    out += `<polygon points="${mp([Pm(r.x,r.y),Pm(r.x+r.w,r.y),Pm(r.x+r.w,r.y+r.h),Pm(r.x,r.y+r.h)])}" fill="rgba(57,255,136,${d.hot ? '.12' : '.02'})" stroke="rgba(57,255,136,${d.hot ? '.68' : '.24'})" stroke-width="0.7"/>`;
+  }
+  const mTws = mTouched.slice(0, 8).map((t, k) => {
+    const d = mDirs.find(x => under(t.path, x.path));
+    const r = d ? d.rect : { x:20 + (k % 3) * 24, y:20 + Math.floor(k / 3) * 20, w:18, h:16 };
+    const u = r.x + r.w * (0.3 + ((k * 37) % 5) * 0.1), v = r.y + r.h * (0.3 + ((k * 23) % 5) * 0.1);
+    const h = Math.min(14, 3 + (t.events ? t.events.length : 1) * 2.2);
+    const top = t.events && t.events[t.events.length - 1];
+    return { u, v, h, c:KINDC[top] || '#35D0FF' };
+  }).sort((a, b) => (a.u + a.v) - (b.u + b.v));
+  for (const tw of mTws){
+    const hs = 3.2, a = Pm(tw.u - hs, tw.v - hs, tw.h), b = Pm(tw.u + hs, tw.v - hs, tw.h), c = Pm(tw.u + hs, tw.v + hs, tw.h), d = Pm(tw.u - hs, tw.v + hs, tw.h);
+    const b0 = Pm(tw.u + hs, tw.v - hs, 0), c0 = Pm(tw.u + hs, tw.v + hs, 0), d0 = Pm(tw.u - hs, tw.v + hs, 0);
+    out += `<polygon points="${mp([b0,c0,c,b])}" fill="${tw.c}" fill-opacity=".38" stroke="${tw.c}" stroke-width="0.6"/>`;
+    out += `<polygon points="${mp([d0,c0,c,d])}" fill="${tw.c}" fill-opacity=".22" stroke="${tw.c}" stroke-width="0.6"/>`;
+    out += `<polygon points="${mp([a,b,c,d])}" fill="${tw.c}" fill-opacity=".75" stroke="${tw.c}" stroke-width="0.6"/>`;
+  }
+  return `<svg class="tm-svg" viewBox="0 0 144 64" aria-hidden="true">${out}</svg>`;
+}
+function renderTerrainDock(){
+  const dock = $('#terrainDock'); if (!dock) return;
+  const list = getTerrains();
+  const active = curTerrain();
+  if (list.length <= 1 || !active){
+    if (dock.innerHTML){ dock.innerHTML = ''; lastTerrainDockSig = ''; }
+    return;
+  }
+  const others = list.filter(t => t.id !== active.id);
+  const autoId = F && F.activeTerrainId;
+  const sig = JSON.stringify([active.id, autoId, !!terrainPinned, others.map(t => [t.id, t.name, t.kind, t.ops, (t.touched || []).length, (t.dirs || []).length])]);
+  if (sig === lastTerrainDockSig) return;
+  lastTerrainDockSig = sig;
+  const kindGlyph = k => k === 'git' ? '⎇' : k === 'project' ? '◈' : '▤';
+  const cards = others.map(t => {
+    const agentHere = t.id === autoId;
+    const filesN = (t.dirs || []).reduce((a, d) => a + d.files, 0);
+    const touchedN = (t.touched || []).length;
+    const stat = touchedN ? `${touchedN} TOUCHED · ${t.ops} OPS` : filesN ? `${filesN} FILES · SURVEY` : t.kind.toUpperCase();
+    const tip = `${t.name} (${t.kind.toUpperCase()})\n${t.root || t.id}${t.branch ? '\nbranch: ' + t.branch : ''}\n${stat}${agentHere ? '\n● Agent is currently working here' : ''}\nClick to swap into main terrain`;
+    return `<button type="button" class="tmini${agentHere ? ' agent-here' : ''}" data-tswap="${esc(t.id)}" data-tip="${esc(tip)}">
+      <div class="tm-h"><span class="tm-k">${kindGlyph(t.kind)}</span><span class="tm-n">${esc(t.name.toUpperCase())}</span>${agentHere ? '<span class="tm-live"><i></i>LIVE</span>' : ''}</div>
+      ${miniTerrainSvg(t)}
+      <div class="tm-f"><span>${esc(stat)}</span><span class="tm-sw">SWAP ↗</span></div>
+    </button>`;
+  }).join('');
+  dock.innerHTML = `<div class="td-h"><b>島</b><span>${others.length} OTHER TERRAIN${others.length === 1 ? '' : 'S'}</span>${terrainPinned ? '<button type="button" class="td-auto" data-tauto="1" data-tip="Resume automatically following whichever terrain the agent is working in">⟲ AUTO</button>' : ''}</div>${cards}`;
+}
 
 function squarify(items, r){
   const tot = items.reduce((a, b) => a + b.w, 0); if (!tot) return [];
@@ -2587,7 +2761,11 @@ function resolve(ev){
   if (tg.type === 'surface') return { kind:'surface' };
   if (tg.type === 'agent') return { kind:'agent', agent:tg.agent };
   if (tg.type === 'root') return { kind:'root' };
-  const p = tg.path.replace(/^\.\//, '').replace(/\/$/, '');
+  const T = curTerrain();
+  const rel = relToTerrain(tg.path, T);
+  if (rel == null) return null;
+  if (rel === '') return { kind:'root' };
+  const p = rel.replace(/^\.\//, '').replace(/\/$/, '');
   if (towers[p]) return { kind:'tower', key:p };
   if (districts.find(d => d.path === p)) return { kind:'district', key:p };
   const tw = Object.keys(towers).filter(k => under(k, p));
@@ -2656,13 +2834,14 @@ function buildTrajectory(){
   });
   NOWPT = cur || ROOT;
 }
-// everything the map draws is derived from the current view model
+// everything the map draws is derived from the active terrain in the current view model
 function buildMap(){
-  SURVEY = !!(F.repo.survey && !F.repo.touched.length && (F.repo.survey.hot || []).length);
+  const T = curTerrain() || F.repo;
+  SURVEY = !!(T.survey && !(T.touched && T.touched.length) && (T.survey.hot || []).length);
   FH = SURVEY ? 14 : 24;
-  touched = SURVEY ? F.repo.survey.hot.map(h => ({ path:h.path, events:Array(Math.min(h.commits, 6)).fill('commit'), by:'git', commits:h.commits, last:h.last })) : F.repo.touched;
+  touched = SURVEY ? T.survey.hot.map(h => ({ path:h.path, events:Array(Math.min(h.commits, 6)).fill('commit'), by:'git', commits:h.commits, last:h.last })) : (T.touched || []);
   districts = []; towers = {}; hops = []; branches = []; evTarget = {};
-  layoutDir(F.repo.dirs, { x:0, y:0, w:U, h:V }, 0, null);
+  layoutDir(T.dirs || [], { x:0, y:0, w:U, h:V }, 0, null);
   placeTowers();
   F.transcript.forEach(ev => { if (ev.kind === 'tool' && toolKind(ev) === 'bash' && ev.status === 'error'){ const r = resolve(ev); if (r && r.kind === 'tower') towers[r.key].failed = ev.ts; } });
   buildTrajectory();
@@ -2732,7 +2911,9 @@ function renderMap(){
   });
   s0 += labels.join('');
   // root marker
-  s0 += `<g><circle cx="${f1(ROOT[0])}" cy="${f1(ROOT[1])}" r="4" fill="#04060c" stroke="#39FF88" stroke-width="1.5"/><text class="dl" x="${f1(ROOT[0] - 10)}" y="${f1(ROOT[1] - 8)}" text-anchor="end"><tspan class="jsv">根</tspan> ROOT /</text></g>`;
+  const Tcur = curTerrain() || F.repo;
+  const rootLbl = Tcur && Tcur.name ? Tcur.name.toUpperCase() + '/' : 'ROOT /';
+  s0 += `<g><circle cx="${f1(ROOT[0])}" cy="${f1(ROOT[1])}" r="4" fill="#04060c" stroke="#39FF88" stroke-width="1.5"/><text class="dl" x="${f1(ROOT[0] - 10)}" y="${f1(ROOT[1] - 8)}" text-anchor="end"><tspan class="jsv">根</tspan> ${esc(rootLbl)}</text></g>`;
   placed.push({ x0:ROOT[0] - 190, y0:ROOT[1] - 116, x1:ROOT[0] + 8, y1:ROOT[1] + 4 });
   // reserve space for tower bodies, fail stamps and the NOW cursor before placing any labels
   Object.values(towers).forEach(t => {
@@ -2784,7 +2965,7 @@ function renderMap(){
     const h = t.s / 2;
     const A = [t.u - h, t.v - h], B = [t.u + h, t.v - h], C = [t.u + h, t.v + h], D = [t.u - h, t.v + h];
     const pz = (q, z) => P(q[0], q[1], z);
-    let g = `<g class="tw" data-path="${esc(t.path)}" data-tip="${esc(SURVEY ? t.path + '\n' + t.commits + ' commits in ' + F.repo.survey.window + ' · last ' + t.last : t.path + '\n' + t.events.join(' → ') + (t.by !== 'main' ? '\nby ' + t.by : '') + (t.failed ? '\nbash FAILED at ' + t.failed : ''))}">`;
+    let g = `<g class="tw" data-path="${esc(t.path)}" data-tip="${esc(SURVEY ? t.path + '\n' + t.commits + ' commits in ' + ((Tcur.survey && Tcur.survey.window) || '14 days') + ' · last ' + t.last : t.path + '\n' + t.events.join(' → ') + (t.by !== 'main' ? '\nby ' + t.by : '') + (t.failed ? '\nbash FAILED at ' + t.failed : ''))}">`;
     g += `<polygon points="${poly([pz(A, 0), pz(B, 0), pz(C, 0), pz(D, 0)])}" fill="rgba(234,228,214,.06)" stroke="rgba(234,228,214,.4)" stroke-width="1"/>`;
     g += `<line class="bk" x1="${f1(pz(A, 0)[0])}" y1="${f1(pz(A, 0)[1])}" x2="${f1(pz(A, t.ztop)[0])}" y2="${f1(pz(A, t.ztop)[1])}"/>`;
     t.events.forEach((e, k) => {
@@ -2867,7 +3048,7 @@ function renderMap(){
   }
   // survey: faint trails of earlier Claude sessions in this repo, from ROOT through the files they touched
   const trailEnds = [];
-  if (SURVEY) (F.repo.survey.trails || []).forEach((tr, k) => {
+  if (SURVEY && Tcur.survey) (Tcur.survey.trails || []).forEach((tr, k) => {
     const pts = [ROOT, ...tr.paths.map(p => { const tw = towers[p]; if (tw) return P(tw.u, tw.v, tw.ztop + 4); const d = deepest(p); return d ? P(d.rect.x + d.rect.w / 2, d.rect.y + d.rect.h / 2, 3) : ROOT; })];
     let g = '';
     for (let j = 1; j < pts.length; j++) g += `<path class="ghost" d="${arc(pts[j - 1], pts[j], 30 + k * 18 + j * 10)}"/>`;
@@ -2886,7 +3067,7 @@ function renderMap(){
   const ex = [];
   if (plate) ex.push({ at:P(plate.rect.x + plate.rect.w * 0.5, plate.rect.y + plate.rect.h * 0.82, 0), t:'Directories', d:'Plates are folders, sized by file count. ' + (SURVEY ? 'Busy ones are enlarged.' : 'The ones Claude touched are enlarged.') });
   if (tall) ex.push({ at:P(tall.u + tall.s / 2 + 2.2, tall.v - tall.s / 2 - 2.2, tall.ztop * 0.55), t:SURVEY ? 'Hot files' : 'Files',
-    d:SURVEY ? 'Towers are files changed in the last ' + F.repo.survey.window + '. 1 floor = 1 commit.' : 'Towers are files Claude touched. 1 floor = 1 action: blue read, orange edit, green ran.' });
+    d:SURVEY ? 'Towers are files changed in the last ' + ((Tcur.survey && Tcur.survey.window) || '14 days') + '. 1 floor = 1 commit.' : 'Towers are files touched. 1 floor = 1 action: blue read, orange edit, green ran.' });
   if (!SURVEY && hops.length){
     const L = h => Math.hypot(h.b[0] - h.a[0], h.b[1] - h.a[1]);
     let k = 0; hops.forEach((h, j) => { if (L(h) > L(hops[k])) k = j; });
@@ -2998,6 +3179,11 @@ function highlightEvent(i){
   const fid = figOfEvent(i);
   if (fid){ showFig(fid, { user:true }); return; }
   showFig('map', { user:true });
+  const evT = findTerrainForEvent(ev);
+  const curT = curTerrain();
+  if (evT && curT && evT.id !== curT.id){
+    swapTerrain(evT.id, evT.id !== F.activeTerrainId);
+  }
   $$('.tw.hl').forEach(x => x.classList.remove('hl'));
   if (ev.kind === 'unknown'){ hlAt([826, 470], '#FF4FD8'); return; }
   const r = evTarget[i];
@@ -3020,8 +3206,13 @@ function highlightPath(path){
 let fxBarOpen = false;
 function renderHud(){
   const eng = curEngine();
-  const files = F.repo.dirs.reduce((a, d) => a + d.files, 0);
-  const ops = F.transcript.filter(e => e.kind === 'tool').length;
+  const T = curTerrain() || F.repo;
+  const allT = getTerrains();
+  const files = (T.dirs || []).reduce((a, d) => a + d.files, 0);
+  const ops = T.ops != null ? T.ops : F.transcript.filter(e => e.kind === 'tool').length;
+  const branchLbl = (T.branch || F.meta.branch || '—');
+  const tMeta = allT.length > 1 ? ` · <b>${allT.length}</b> terrains${terrainPinned ? ' · PINNED' : ''}` : '';
+  const rootSub = T.root ? ` · <span style="opacity:.8">${esc(T.root)}</span>` : '';
   const hb = `<div class="hud-btns"><button class="hbtn">? HOW TO READ THIS</button><button class="hbtn fxbtn" data-tip="Preview Terrain tool animations">◈ FX</button></div>
     <div id="fxbar" class="fxbar${fxBarOpen ? ' on' : ''}">
       <button data-fxdemo="maze" data-tip="Pattern Search · maze backtracking layer">迷路 MAZE</button>
@@ -3035,19 +3226,19 @@ function renderHud(){
       <button class="mcp" data-fxdemo="mcp-connect" data-tip="MCP Connect · umbilical docking, harmonic synch &amp; clamp lock">接続 MCP</button>
       <button data-fxdemo="drone" data-tip="Subagent · drone launch, orbit &amp; return">分体 DRONE</button>
     </div>`;
-  if (SURVEY){
-    const S = F.repo.survey;
-    $('#hudTL').innerHTML = `<h1>REPO SURVEY<span>測量</span></h1><div class="sub">the repo before ${esc(eng.label)} starts · <b>${esc(F.repo.name)}</b><br>${F.repo.dirs.length} districts · ${files.toLocaleString()} files · last <b>${esc(S.window)}</b> · <b>${S.hot.length}</b> hot files · <b>${S.trails.length}</b> past sessions</div>${hb}`;
-    $('#hudTR').innerHTML = `<div>${jt('測量図', 'FIG 00 · SURVEY')}</div><div>${jt('枝', '⎇ ' + esc(F.meta.branch.toUpperCase()) + ' · CLEAN')}</div><div>${jt('静止', 'NOTHING RUNNING')}</div><div>${jt('文脈', 'CTX')} <b>${Math.round(F.context.used / F.context.window * 100)}%</b> · <b>${F.meta.costUsd != null ? '$' + F.meta.costUsd.toFixed(2) : '—'}</b></div>`;
+  if (SURVEY && T.survey){
+    const S = T.survey;
+    $('#hudTL').innerHTML = `<h1>REPO SURVEY<span>測量</span></h1><div class="sub">the repo before ${esc(eng.label)} starts · <b>${esc(T.name)}</b>${rootSub}<br>${(T.dirs || []).length} districts · ${files.toLocaleString()} files · last <b>${esc(S.window)}</b> · <b>${S.hot.length}</b> hot files${tMeta}</div>${hb}`;
+    $('#hudTR').innerHTML = `<div>${jt('測量図', 'FIG 00 · SURVEY')}</div><div>${jt('枝', '⎇ ' + esc(branchLbl.toUpperCase()) + ' · CLEAN')}</div><div>${jt('静止', 'NOTHING RUNNING')}</div><div>${jt('文脈', 'CTX')} <b>${Math.round(F.context.used / F.context.window * 100)}%</b> · <b>${F.meta.costUsd != null ? '$' + F.meta.costUsd.toFixed(2) : '—'}</b></div>`;
     $('#hudBL').innerHTML = `<div class="lgh">${jt('凡例', 'LEGEND · 1 FLOOR = 1 COMMIT')}</div>
       <div class="lg"><i>${swatch('#9DFFC6')}</i>${jt('変更', 'FILE CHANGED IN ' + esc(S.window.toUpperCase()))}</div>
       <div class="lg"><i>${swatch('#EAE4D6', 'dot')}</i>${jt('過去', 'PAST SESSION · CLICK TO RESUME')}</div>
       <div class="lg"><i>${swatch('#FFFFFF', 'dia')}</i>${jt('現在地', 'YOU ARE HERE')}</div>`;
     $('#hudBR').innerHTML = `<div>${jt('軌跡', esc(eng.shortLabel) + "'S PATH IS DRAWN HERE")}</div><div><span class="e">ONCE IT STARTS WORKING</span></div>`;
   } else {
-    $('#hudTL').innerHTML = `<h1>SESSION TERRAIN<span>地形</span></h1><div class="sub">where ${esc(eng.label)} has worked this session · <b>${esc(F.repo.name)}</b><br><b>${touched.length}</b> files touched · <b>${ops}</b> ops · <b>${hops.length}</b> moves · ${files.toLocaleString()} files in repo</div>${hb}`;
+    $('#hudTL').innerHTML = `<h1>SESSION TERRAIN<span>地形</span></h1><div class="sub">where ${esc(eng.label)} has worked · <b>${esc(T.name)}</b>${rootSub}<br><b>${touched.length}</b> files touched · <b>${ops}</b> ops · <b>${hops.length}</b> moves · ${files.toLocaleString()} files${tMeta}</div>${hb}`;
     const run = [...F.subagents.filter(a => a.status === 'running').map(a => a.id.toUpperCase()), ...F.backgroundTasks.filter(b => b.status === 'running').map(b => b.id.toUpperCase())];
-    $('#hudTR').innerHTML = `<div>${jt('地図', 'FIG 00 · MAP')}</div><div>${jt('標高', 'ELEVATION = ACTIVITY')}</div><div>${jt('稼働', 'ACTIVE')} <b>${esc(run.join(' · ') || 'NONE')}</b></div><div>${jt('文脈', 'CTX')} <b>${Math.round(F.context.used / F.context.window * 100)}%</b> · <b>${F.meta.costUsd != null ? '$' + F.meta.costUsd.toFixed(2) : '—'}</b></div>`;
+    $('#hudTR').innerHTML = `<div>${jt('地図', 'FIG 00 · ' + esc((T.kind || 'MAP').toUpperCase()))}</div><div>${jt('標高', 'ELEVATION = ACTIVITY')}</div><div>${jt('稼働', 'ACTIVE')} <b>${esc(run.join(' · ') || 'NONE')}</b></div><div>${jt('文脈', 'CTX')} <b>${Math.round(F.context.used / F.context.window * 100)}%</b> · <b>${F.meta.costUsd != null ? '$' + F.meta.costUsd.toFixed(2) : '—'}</b></div>`;
     $('#hudBL').innerHTML = `<div class="lgh">${jt('凡例', 'LEGEND · 1 FLOOR = 1 OP')}</div>
       <div class="lg"><i>${swatch('#35D0FF')}</i>${jt('読取', 'READ · GREP')}</div>
       <div class="lg"><i>${swatch('#FF8A1F')}</i>${jt('編集', 'EDIT · WRITE')}</div>
@@ -3056,7 +3247,7 @@ function renderHud(){
       <div class="lg"><i>${swatch('#EAE4D6', 'line')}</i>${jt('軌跡', 'TRAJECTORY')}</div>
       <div class="lg"><i>${swatch('#EAE4D6', 'dot')}</i>${jt('分体', 'SUBAGENT')}</div>
       <div class="lg"><i>${swatch('#FF4FD8', 'dia')}</i>${jt('未知', 'UNMAPPED SIGNAL')}</div>`;
-    $('#hudBR').innerHTML = `<div>${jt('塔', 'CLICK A TOWER → COMMS')}</div><div>${jt('行', 'CLICK A COMMS ROW → MAP')}</div><div>◆ ${jt('現在', 'NOW · ' + esc(F.meta.branch.split('/').pop().slice(0, 30)))}</div>`;
+    $('#hudBR').innerHTML = `<div>${jt('塔', 'CLICK A TOWER → COMMS')}</div><div>${jt('行', 'CLICK A COMMS ROW → MAP')}</div><div>◆ ${jt('現在', 'NOW · ' + esc(branchLbl.split('/').pop().slice(0, 30)))}</div>`;
   }
 }
 // a label in Japanese, with its English translation small after it
@@ -4702,6 +4893,8 @@ function selectSession(id){
   PID = match ? match.pid : (+sid || 0);
   history.replaceState(null, '', '#s=' + encodeURIComponent(SID));
   F = null; fedKeys = []; feedStart = null; lastMapSig = ''; firstState = true; permShown = null; qShown = null; mShown = null; queueSig = '';
+  terrainPinned = null; renderedTerrainId = null; lastTerrainDockSig = '';
+  if ($('#terrainDock')) $('#terrainDock').innerHTML = '';
   $('#feed').innerHTML = '';
   dismissed.clear();
   if (state !== HOME) setState(HOME);
@@ -4740,8 +4933,15 @@ function derive(){
 function render(){
   if (performance.now() < animHoldUntil){ clearTimeout(renderT); renderT = setTimeout(() => { renderT = null; if (F) render(); }, animHoldUntil - performance.now() + 16); return; }
   renderTop(); renderSessions(); renderFeed(); updatePrompt(); renderRight();
-  const sig = JSON.stringify([F.repo.dirs, F.repo.touched, F.transcript.filter(e => e.kind === 'tool').map(e => e.status[0]).join(''), !!F.permissionRequest, (F.repo.survey && F.repo.survey.hot || []).length]);
-  if (sig !== lastMapSig){ lastMapSig = sig; buildMap(); buildFigs(); renderMap(); rebuildFx(); renderStageH(); }
+  const activeT = curTerrain() || F.repo;
+  const sig = JSON.stringify([activeT.id || '', activeT.dirs, activeT.touched, F.transcript.filter(e => e.kind === 'tool').map(e => e.status[0]).join(''), !!F.permissionRequest, (activeT.survey && activeT.survey.hot || []).length]);
+  if (sig !== lastMapSig){
+    const prevTid = renderedTerrainId;
+    renderedTerrainId = activeT.id || null;
+    lastMapSig = sig; buildMap(); buildFigs(); renderMap(); rebuildFx(); renderStageH();
+    if (prevTid && renderedTerrainId && prevTid !== renderedTerrainId) animateTerrainSwap(activeT);
+  }
+  renderTerrainDock();
   tfxSync();
   renderHud();
   // the timeline is the heaviest panel: redraw it when events change, otherwise every few seconds
@@ -4755,6 +4955,21 @@ function render(){
   // permission and idle notices are already on screen as the approval panel and the For you pane
   if (n && n.at !== lastNotice){ lastNotice = n.at; if (n.type !== 'permission_prompt' && n.type !== 'idle_prompt') toast(n.message); }
 }
+$('#terrainDock').addEventListener('click', e => {
+  const auto = e.target.closest('[data-tauto]');
+  if (auto){
+    terrainPinned = null; lastMapSig = ''; lastTerrainDockSig = '';
+    if (F) render();
+    toast('Following agent terrain automatically');
+    return;
+  }
+  const btn = e.target.closest('[data-tswap]');
+  if (btn){
+    const id = btn.dataset.tswap;
+    swapTerrain(id, id !== (F && F.activeTerrainId));
+  }
+});
+
 $('#sessions').addEventListener('click', e => { if (e.target.closest('#newBtn')){ openNew(); return; } const sv = e.target.closest('[data-sv]'); if (sv){ setSessView(sv.dataset.sv); return; } const hv = e.target.closest('.hv'); if (hv){ if (hv.dataset.new) openNew(); else selectSession(hv.dataset.sid || hv.dataset.pid); return; } const x = e.target.closest('[data-end]'); if (x){ e.stopPropagation(); endSession(x.dataset.end, x); return; } const r = e.target.closest('.srow'); if (r) selectSession(r.dataset.sid || r.dataset.pid); });
 
 $('#rightRest').addEventListener('click', e => {

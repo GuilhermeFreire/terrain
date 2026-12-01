@@ -370,7 +370,7 @@ export const claudeEngine = {
       ts, at: ms, ms, status: 'running', input: trimInput(input),
     });
     s.toolIdx.set(b.id, s.events.length - 1);
-    if (b.name === 'Bash' && b.input && b.input.command) s.notePrCommand(b.input.command);
+    if (b.name === 'Bash' && b.input && b.input.command) { s.notePrCommand(b.input.command); s.noteCommandPaths(b.input.command); }
     const fk = FILE_TOOLS[b.name];
     if (fk) s.touch((b.input || {}).file_path || (b.input || {}).notebook_path || (b.input || {}).path, fk);
     if (b.name === 'TodoWrite' && Array.isArray(input.todos)) s.todos = input.todos.map(t => ({ text: t.content || t.activeForm || '', status: t.status }));

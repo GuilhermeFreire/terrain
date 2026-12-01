@@ -555,7 +555,7 @@ export const antigravityEngine = {
           s.toolIdx.set(id, s.events.length - 1);
           s._agyOpenTools.push(id);
 
-          if (tk === 'bash' && input.command) s.notePrCommand(input.command);
+          if (tk === 'bash' && input.command) { s.notePrCommand(input.command); s.noteCommandPaths(input.command); }
           const fk = FILE_TOOLS[name];
           if (fk && fp) s.touch(String(fp), fk);
           if (name === 'update_steps' && Array.isArray(rawArgs.steps)) {

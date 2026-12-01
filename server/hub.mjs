@@ -1418,10 +1418,16 @@ export class Hub extends EventEmitter {
     if (!s) return deny(404, 'That session has ended.');
     let p;
     try { p = path.normalize(decodeURIComponent(rel)); } catch { return deny(400, 'bad path'); }
-    if (p.split('/').some(seg => seg.startsWith('.'))) return deny(403, 'hidden files are not served');
+    if (p.split('/').some(seg => /^\.(git|ssh|aws|gnupg|env|npmrc|netrc|pypirc|kube|docker)(\.|$)/i.test(seg))
+      || p === path.join(HOME, '.claude-ui') || p.startsWith(path.join(HOME, '.claude-ui') + '/')) {
+      return deny(403, 'hidden files are not served');
+    }
     const roots = [...s.fileRoots];
     if (s.cwd && s.cwd !== HOME && s.cwd !== '/') roots.push(s.cwd);
-    if (!roots.some(r => p === r || p.startsWith(r + '/'))) return deny(403, 'outside the session folder');
+    const matched = roots.filter(r => p === r || p.startsWith(r + '/')).sort((a, b) => b.length - a.length)[0];
+    if (!matched) return deny(403, 'outside the session folder');
+    const relFromRoot = path.relative(matched, p);
+    if (relFromRoot && relFromRoot.split('/').some(seg => seg.startsWith('.'))) return deny(403, 'hidden files are not served');
     let st;
     try { st = fs.statSync(p); if (st.isDirectory()) { p = path.join(p, 'index.html'); st = fs.statSync(p); } } catch { return deny(404, 'not found'); }
     res.writeHead(200, Object.assign({

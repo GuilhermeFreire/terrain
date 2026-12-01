@@ -158,11 +158,14 @@ code{font:500 12.5px var(--mono);color:var(--accent-soft);background:rgba(var(--
 .raw{margin:0;padding:6px 8px;background:rgba(0,0,0,.45);border-left:2px solid var(--mag);font:12.5px/1.45 var(--mono);color:#F7C9EE;white-space:pre-wrap}
 
 /* ---------- prompt ---------- */
-#prompt{flex:none}
+#prompt{flex:none;position:relative;overflow:hidden;transition:border-color .18s,box-shadow .18s,background .18s}
 .pr-top{display:flex;gap:6px;align-items:center;padding:7px 9px 0}
 .pr-top .ctxm{margin-left:auto;font:600 11px var(--cond);letter-spacing:.14em;color:var(--dim)}
 .chip.mode{border-color:var(--mc);color:var(--mc);cursor:pointer}
 .chip.mode.flash{animation:flash .5s ease-out}
+.chip.att{border-color:rgba(53,208,255,.45);color:var(--cyan);background:rgba(53,208,255,.06);cursor:pointer;gap:4px}
+.chip.att:hover{border-color:var(--cyan);background:rgba(53,208,255,.16);color:#fff}
+.chip.att.busy{opacity:.7;pointer-events:none}
 .pr-in{display:flex;gap:8px;align-items:flex-start;padding:6px 10px 2px}
 .pr-in .ps{font:700 16px/1.4 var(--mono);color:var(--green)}
 /* the prompt grows with what you write, up to its cap; past that it scrolls */
@@ -170,6 +173,33 @@ code{font:500 12.5px var(--mono);color:var(--accent-soft);background:rgba(var(--
 #inp::placeholder{color:var(--dim2)}
 .pr-hint{padding:0 10px 7px;font:600 10.5px/1 var(--cond);letter-spacing:.14em;color:var(--dim2);text-transform:uppercase;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .pr-hint b{color:var(--dim);font-weight:700}
+/* drag-and-drop tactical beacon & lock-on overlay */
+.drop-ov{position:absolute;inset:0;z-index:12;pointer-events:none;opacity:0;display:flex;align-items:center;justify-content:center;background:rgba(4,12,24,.72);backdrop-filter:blur(1.5px);transition:opacity .18s ease,background .18s ease}
+.drop-ov .dc{position:absolute;width:14px;height:14px;border:2px solid var(--cyan);opacity:.85;transition:transform .22s cubic-bezier(.2,.75,.15,1),border-color .18s}
+.drop-ov .dc.tl{top:6px;left:6px;border-right:0;border-bottom:0;transform:translate(-5px,-5px)}
+.drop-ov .dc.tr{top:6px;right:6px;border-left:0;border-bottom:0;transform:translate(5px,-5px)}
+.drop-ov .dc.bl{bottom:6px;left:6px;border-right:0;border-top:0;transform:translate(-5px,5px)}
+.drop-ov .dc.br{bottom:6px;right:6px;border-left:0;border-top:0;transform:translate(5px,5px)}
+.drop-ov .dbeam{position:absolute;left:0;right:0;top:-32px;height:32px;background:linear-gradient(180deg,transparent,rgba(53,208,255,.22) 82%,rgba(53,208,255,.85) 98%,transparent);opacity:0}
+.drop-ov .dmsg{position:relative;z-index:2;display:inline-flex;align-items:center;gap:9px;padding:6px 13px;border:1px solid rgba(53,208,255,.7);background:rgba(4,10,20,.92);box-shadow:0 0 22px rgba(53,208,255,.25)}
+.drop-ov .djp{font:600 18px/1 var(--jp);color:var(--cyan);letter-spacing:.1em;text-shadow:0 0 10px rgba(53,208,255,.55)}
+.drop-ov .dt{font:700 11.5px/1 var(--cond);letter-spacing:.17em;color:#fff;text-transform:uppercase}
+.drop-ov .dt::before{content:"DROP FILE HERE · INSERT PATH AT CURSOR"}
+.drop-ov .darr{font:700 11px/1 var(--mono);color:var(--cyan);animation:dropBob .9s ease-in-out infinite}
+body.file-drag #prompt{border-color:rgba(53,208,255,.72);box-shadow:inset 0 0 22px rgba(53,208,255,.14),0 0 16px rgba(53,208,255,.18)}
+body.file-drag #prompt .drop-ov{opacity:.9}
+body.file-drag #prompt .drop-ov .dbeam{opacity:.65;animation:dropScan 1.8s linear infinite}
+#prompt.drop-over{border-color:var(--green)!important;box-shadow:inset 0 0 32px rgba(var(--accent-rgb),.26),0 0 24px rgba(var(--accent-rgb),.28)!important}
+#prompt.drop-over .drop-ov{opacity:1;background:rgba(4,16,22,.82)}
+#prompt.drop-over .drop-ov .dc{border-color:var(--green);transform:translate(0,0)}
+#prompt.drop-over .drop-ov .dbeam{opacity:1;background:linear-gradient(180deg,transparent,rgba(var(--accent-rgb),.28) 82%,var(--green) 98%,transparent);animation:dropScan .95s linear infinite}
+#prompt.drop-over .drop-ov .dmsg{border-color:var(--green);box-shadow:0 0 24px rgba(var(--accent-rgb),.38)}
+#prompt.drop-over .drop-ov .djp,#prompt.drop-over .drop-ov .darr{color:var(--green);text-shadow:0 0 12px rgba(var(--accent-rgb),.65)}
+#prompt.drop-over .drop-ov .dt::before{content:"RELEASE TO INSERT FILE PATH AT CURSOR"}
+#prompt.drop-flash{animation:dropLock .52s ease-out}
+@keyframes dropScan{0%{transform:translateY(0)}100%{transform:translateY(165px)}}
+@keyframes dropBob{0%,100%{transform:translateY(-2px)}50%{transform:translateY(3px)}}
+@keyframes dropLock{0%{box-shadow:inset 0 0 42px rgba(57,255,136,.52),0 0 24px rgba(57,255,136,.45);border-color:#39FF88}100%{box-shadow:none}}
 
 #pal{display:none;position:absolute;left:0;bottom:118px;width:calc(100% + 150px);max-height:440px;z-index:40;background:var(--panel2);box-shadow:0 18px 60px rgba(0,0,0,.7)}
 body[data-state=palette] #pal{display:flex;flex-direction:column}
@@ -508,13 +538,17 @@ body[data-state=question] #ask{display:block}
 #ask .qh .jp,#menu .qh .jp{order:-1;font:600 24px/1 var(--jp);color:var(--cyan);letter-spacing:.12em;flex:none;text-shadow:0 0 12px rgba(53,208,255,.4)}
 #ask .qh .q,#menu .qh .q{flex:1;min-width:0;font:500 16.5px/1.25 var(--cond);letter-spacing:.02em;color:#fff}
 #ask .qh .hd,#menu .qh .hd{flex:none;font:700 11px/1 var(--cond);letter-spacing:.17em;color:#04060c;background:var(--cyan);padding:4px 7px}
-.qopts{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:6px;padding:9px 14px 6px}
-.qo{display:flex;align-items:center;gap:8px;min-width:0;padding:7px 9px;text-align:left;border:1px solid rgba(234,228,214,.22)}
-.qo:hover{border-color:rgba(234,228,214,.55)}
-.qo.on{border-color:var(--cyan);background:rgba(53,208,255,.1);box-shadow:inset 3px 0 0 var(--cyan)}
-.qo .key{flex:none;width:22px;height:22px;display:grid;place-items:center;font:800 13px var(--cond);border:1px solid var(--cyan);color:var(--cyan)}
-.qo .l{font:700 14.5px/1.15 var(--cond);letter-spacing:.04em;color:#fff;min-width:0}
-.qo .rec{color:var(--green);margin-left:5px}
+.qopts{display:grid;grid-template-columns:minmax(0,1fr);gap:6px;padding:9px 14px 6px;max-height:min(46vh,380px);overflow-y:auto;scrollbar-width:thin}
+.qopts.horiz{display:flex;flex-wrap:wrap;gap:6px}
+.qopts.horiz .qo{width:auto;flex:1 1 140px}
+.qo{display:flex;align-items:flex-start;gap:10px;width:100%;min-width:0;padding:8px 11px;text-align:left;border:1px solid rgba(234,228,214,.22);background:rgba(0,0,0,.22)}
+.qo:hover{border-color:rgba(234,228,214,.55);background:rgba(255,255,255,.04)}
+.qo.on{border-color:var(--cyan);background:rgba(53,208,255,.11);box-shadow:inset 3px 0 0 var(--cyan)}
+.qo .key{flex:none;width:22px;height:22px;margin-top:1px;display:grid;place-items:center;font:800 13px var(--cond);border:1px solid var(--cyan);color:var(--cyan)}
+.qo .lt{display:flex;flex-direction:column;gap:2px;min-width:0;flex:1}
+.qo .l{font:600 14px/1.38 var(--plex);color:#fff;min-width:0;word-break:break-word}
+.qo .ld{font:12px/1.4 var(--plex);color:var(--dim);min-width:0;word-break:break-word}
+.qo .rec{color:var(--green);margin-left:6px;font:700 11px var(--cond);letter-spacing:.1em}
 .qd{display:flex;align-items:center;gap:12px;padding:3px 14px 10px;min-height:42px}
 .qd .dsc{flex:1;min-width:0;font:13px/1.4 var(--plex);color:var(--dim)}
 .qd .dsc b{color:var(--green);font:700 10.5px var(--cond);letter-spacing:.14em;margin-right:6px}
@@ -1164,7 +1198,6 @@ body.fm-on #app *,body.fm-on #app *::before,body.fm-on #app *::after{animation-p
 #menu{display:none;position:absolute;z-index:20;left:50%;bottom:12px;transform:translateX(-50%);width:min(760px,calc(100% - 24px));background:var(--panel2);border:1px solid var(--cyan);box-shadow:0 0 0 1px rgba(53,208,255,.2),0 20px 70px rgba(0,0,0,.75)}
 body[data-state=menu] #menu{display:block}
 #menu .mtx{max-height:190px;overflow:auto;padding:9px 14px 0;white-space:pre-wrap;font:12.5px/1.5 var(--plex);color:var(--dim)}
-#menu .qopts{grid-template-columns:repeat(auto-fit,minmax(180px,1fr))}
 /* ---------- messages Claude hasn't read yet ---------- */
 #queued{flex:none;max-height:40%;overflow:auto;padding:0 10px 8px}
 #queued:empty{display:none}
@@ -1946,21 +1979,172 @@ function renderPrompt(){
   $('#prompt').innerHTML = `
     <div class="pr-top"><span class="chip mode" id="modeChip" title="Shift+Tab cycles"></span>
       <span class="chip rep" id="repChip" data-tip="${esc('How Claude answers prompts sent from here.\nFigures: tables and charts go on the stage.\nClick to force plain text, like the terminal.')}"></span>
+      <button type="button" class="chip att" id="attChip" data-tip="${esc('Attach files or images (inserts local file path at cursor).\nYou can also drag & drop files here or paste screenshots (⌘V).')}">⊕ ATTACH</button>
+      <input id="attachIn" type="file" multiple style="display:none">
       <span class="ctxm" id="ctxm"></span></div>
     <div class="pr-in"><span class="ps">›</span><textarea id="inp" rows="2" spellcheck="false" placeholder="Connecting…"></textarea></div>
-    <div class="pr-hint"><b>⏎</b> send · <b>⇧⏎</b> newline · <b>⇧⇥</b> mode · <b>esc</b> interrupt · <b>/</b> commands</div>`;
+    <div class="pr-hint"><b>⏎</b> send · <b>⇧⏎</b> newline · <b>⇧⇥</b> mode · <b>esc</b> interrupt · <b>/</b> commands · <b>drop / ⌘V</b> files</div>
+    <div class="drop-ov" aria-hidden="true"><span class="dc tl"></span><span class="dc tr"></span><span class="dc bl"></span><span class="dc br"></span><span class="dbeam"></span><div class="dmsg"><span class="djp">添付</span><span class="dt"></span><span class="darr">▼</span></div></div>`;
   $('#modeChip').onclick = cycleMode;
   $('#repChip').onclick = () => { forceText = !forceText; renderSurf(); toast(forceText ? 'Replies: plain text, even in the console' : 'Replies: follow where you are'); };
   renderSurf();
   const inp = $('#inp');
+  let savedSel = { start:0, end:0 };
+  const rememberSel = () => { savedSel = { start: inp.selectionStart != null ? inp.selectionStart : inp.value.length, end: inp.selectionEnd != null ? inp.selectionEnd : inp.value.length }; };
   // every change of its text, typed or set by code (a draft coming back, a command picked, a send), refits it
   const vd = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value');
   Object.defineProperty(inp, 'value', { configurable:true, get(){ return vd.get.call(this); }, set(v){ vd.set.call(this, v); fitInp(); } });
-  inp.addEventListener('input', fitInp);
+  inp.addEventListener('input', () => { fitInp(); rememberSel(); });
+  inp.addEventListener('keyup', rememberSel);
+  inp.addEventListener('mouseup', rememberSel);
+  inp.addEventListener('select', rememberSel);
+  inp.addEventListener('blur', rememberSel);
   window.addEventListener('resize', fitInp);
   inp.addEventListener('input', () => {
     if (inp.value.startsWith('/') && !inp.value.includes(' ')){ if (state !== 'palette') setState('palette', true); renderPalette(); }
     else if (state === 'palette') setState(HOME, true);
+  });
+
+  // Insert one or more resolved file paths at the current cursor position in #inp
+  const fmtPath = p => String(p || '').replace(/ /g, '\\ ');
+  function insertPathsAtCursor(paths){
+    const clean = paths.map(fmtPath).filter(Boolean);
+    if (!clean.length) return;
+    const val = inp.value;
+    const focused = document.activeElement === inp;
+    const s0 = Math.min(val.length, Math.max(0, focused && inp.selectionStart != null ? inp.selectionStart : savedSel.start));
+    const s1 = Math.min(val.length, Math.max(s0, focused && inp.selectionEnd != null ? inp.selectionEnd : savedSel.end));
+    const before = val.slice(0, s0), after = val.slice(s1);
+    const lead = before && !/\s$/.test(before) ? ' ' : '';
+    const trail = after && !/^\s/.test(after) ? ' ' : (after ? '' : ' ');
+    const ins = lead + clean.join(' ') + trail;
+    inp.value = before + ins + after;
+    const pos = before.length + ins.length;
+    savedSel = { start:pos, end:pos };
+    inp.focus();
+    inp.setSelectionRange(pos, pos);
+    if (promptDraftKey){ clearTimeout(promptT); promptT = setTimeout(stashPrompt, 150); }
+    const pr = $('#prompt');
+    pr.classList.remove('drop-flash');
+    void pr.offsetWidth;
+    pr.classList.add('drop-flash');
+    setTimeout(() => pr.classList.remove('drop-flash'), 560);
+  }
+
+  async function uploadAndInsertFiles(fileList){
+    const files = Array.from(fileList || []).filter(Boolean);
+    if (!files.length) return;
+    const btn = $('#attChip');
+    if (btn){ btn.classList.add('busy'); btn.textContent = `… ${files.length} FILE${files.length === 1 ? '' : 'S'}`; }
+    const paths = [];
+    try {
+      for (const f of files){
+        const r = await fetch('/api/attach', {
+          method:'POST',
+          headers:{
+            'Content-Type':'application/octet-stream',
+            'X-CUI-Token':TOKEN,
+            'X-Attach-Name':encodeURIComponent(f.name || 'attachment'),
+            'X-Attach-Mtime':String(f.lastModified || 0),
+            'X-Attach-Session':String(SID || PID || ''),
+          },
+          body:f,
+        });
+        const j = await r.json().catch(() => ({}));
+        if (!r.ok) throw new Error(j.error || `Could not attach ${f.name}`);
+        if (j.path) paths.push(j.path);
+      }
+      if (paths.length){
+        insertPathsAtCursor(paths);
+        toast(`Inserted ${paths.length} file path${paths.length === 1 ? '' : 's'} at cursor`);
+      }
+    } catch (e){ toast(e.message); }
+    finally {
+      if (btn){ btn.classList.remove('busy'); btn.textContent = '⊕ ATTACH'; }
+    }
+  }
+
+  // Attach button + hidden file picker
+  $('#attChip').onmousedown = e => { rememberSel(); e.preventDefault(); };
+  $('#attChip').onclick = () => { const fi = $('#attachIn'); if (fi){ fi.value = ''; fi.click(); } };
+  $('#attachIn').addEventListener('change', e => { if (e.target.files && e.target.files.length) uploadAndInsertFiles(e.target.files); });
+
+  // Clipboard image/file paste (⌘V screenshots directly into prompt)
+  inp.addEventListener('paste', e => {
+    const dt = e.clipboardData;
+    if (!dt || !dt.files || !dt.files.length) return;
+    e.preventDefault();
+    uploadAndInsertFiles(dt.files);
+  });
+
+  // Drag-and-drop files onto #prompt (with full-window beacon + prompt lock-on animation)
+  const hasDraggedFiles = dt => {
+    if (!dt) return false;
+    if (dt.types && (Array.from(dt.types).includes('Files') || Array.from(dt.types).includes('text/uri-list'))) return true;
+    return !!(dt.files && dt.files.length);
+  };
+  const extractFileUris = dt => {
+    const out = [];
+    const uriList = dt.getData('text/uri-list') || '';
+    for (const raw of uriList.split(/\r?\n/)){
+      const line = raw.trim();
+      if (!line || line.startsWith('#') || !/^file:\/\//i.test(line)) continue;
+      try { out.push(decodeURIComponent(new URL(line).pathname)); } catch {}
+    }
+    if (!out.length){
+      const plain = (dt.getData('text/plain') || '').trim();
+      if (/^\/[^\n]+$/.test(plain) && !/\s{2,}/.test(plain)) out.push(plain);
+    }
+    return out;
+  };
+  let winDragDepth = 0, prDragDepth = 0;
+  const clearDragUi = () => { winDragDepth = 0; prDragDepth = 0; document.body.classList.remove('file-drag'); $('#prompt').classList.remove('drop-over'); };
+  window.addEventListener('dragenter', e => {
+    if (!hasDraggedFiles(e.dataTransfer)) return;
+    winDragDepth++;
+    document.body.classList.add('file-drag');
+  });
+  window.addEventListener('dragover', e => {
+    if (!hasDraggedFiles(e.dataTransfer)) return;
+    e.preventDefault();
+    if (e.dataTransfer) e.dataTransfer.dropEffect = e.target.closest('#prompt') ? 'copy' : 'none';
+  });
+  window.addEventListener('dragleave', e => {
+    if (winDragDepth > 0) winDragDepth--;
+    if (!e.relatedTarget || winDragDepth <= 0) clearDragUi();
+  });
+  window.addEventListener('dragend', clearDragUi);
+  window.addEventListener('drop', e => {
+    const inPr = !!(e.target && e.target.closest('#prompt'));
+    if (!inPr && hasDraggedFiles(e.dataTransfer)) e.preventDefault();
+    if (!inPr) clearDragUi();
+  });
+  const prEl = $('#prompt');
+  prEl.addEventListener('dragenter', e => {
+    if (!hasDraggedFiles(e.dataTransfer)) return;
+    e.preventDefault();
+    prDragDepth++;
+    prEl.classList.add('drop-over');
+  });
+  prEl.addEventListener('dragover', e => {
+    if (!hasDraggedFiles(e.dataTransfer)) return;
+    e.preventDefault();
+    if (e.dataTransfer) e.dataTransfer.dropEffect = 'copy';
+    prEl.classList.add('drop-over');
+  });
+  prEl.addEventListener('dragleave', () => {
+    if (prDragDepth > 0) prDragDepth--;
+    if (prDragDepth <= 0) prEl.classList.remove('drop-over');
+  });
+  prEl.addEventListener('drop', e => {
+    if (!hasDraggedFiles(e.dataTransfer)) return;
+    e.preventDefault();
+    e.stopPropagation();
+    const dt = e.dataTransfer;
+    clearDragUi();
+    if (dt.files && dt.files.length){ uploadAndInsertFiles(dt.files); return; }
+    const uris = extractFileUris(dt);
+    if (uris.length){ insertPathsAtCursor(uris); toast(`Inserted ${uris.length} file path${uris.length === 1 ? '' : 's'} at cursor`); }
   });
   inp.addEventListener('keydown', e => {
     if (state === 'palette'){
@@ -3027,7 +3211,7 @@ function renderMenu(force){
   const opts = M.options || [];
   $('#menu').innerHTML = `<div class="qh"><h2>${esc(eng.shortLabel)} ${isMcp ? 'MCP' : 'MENU'}</h2><span class="jp">${isMcp ? '接続' : '確認'}</span><span class="q">${esc(M.title)}</span><span class="hd">ON SCREEN</span></div>
     ${rawText ? `<div class="mtx">${linkify(rawText)}</div>` : ''}
-    ${opts.length ? `<div class="qopts">${opts.map((o, k) => `<button class="qo${k === mSel ? ' on' : ''}" data-k="${k}" title="Click to select · double-click to choose"><span class="key">${k + 1}</span><span class="l">${esc(o.label)}</span></button>`).join('')}</div>` : ''}
+    ${opts.length ? `<div class="qopts${M.horizontal ? ' horiz' : ''}">${opts.map((o, k) => `<button class="qo${k === mSel ? ' on' : ''}" data-k="${k}" title="Click to select · double-click to choose"><span class="key">${k + 1}</span><span class="lt"><span class="l">${esc(o.label)}</span></span></button>`).join('')}</div>` : ''}
     <div class="qd"><span class="dsc">${opts.length ? (M.horizontal ? '←/→ pick action · ⏎ select · Esc back' : '↑/↓ navigate · ⏎ select · Esc close') : 'Esc exits this dialog in the terminal.'}</span>
       ${isMcp ? '<button class="btn" id="mMcp">+ Manage MCP</button>' : ''}
       <button class="btn ghost" id="mEsc">Close (Esc)</button>
@@ -3153,8 +3337,8 @@ function renderQuestion(force){
     const rec = /\(Recommended\)/.test(o.label);
     const on = multi ? qMulti.has(k) : k === qSel;
     const focused = multi && k === qSel ? ' style="outline:1px solid var(--cyan)"' : '';
-    return `<button class="qo${on ? ' on' : ''}" data-k="${k}"${focused}><span class="key">${multi ? (on ? '✓' : k + 1) : k + 1}</span><span class="l">${esc(o.label.replace(/\s*\(Recommended\)/, ''))}${rec ? '<span class="rec" title="Recommended">★</span>' : ''}</span></button>`;
-  }).join('') + `<button class="qo${qSel === ok ? ' on' : ''}" data-k="${ok}"><span class="key">${ok + 1}</span><span class="l">Other…</span></button>`;
+    return `<button class="qo${on ? ' on' : ''}" data-k="${k}"${focused}><span class="key">${multi ? (on ? '✓' : k + 1) : k + 1}</span><span class="lt"><span class="l">${esc(o.label.replace(/\s*\(Recommended\)/, ''))}${rec ? '<span class="rec" title="Recommended">★ REC</span>' : ''}</span>${o.description ? `<span class="ld">${esc(o.description)}</span>` : ''}</span></button>`;
+  }).join('') + `<button class="qo${qSel === ok ? ' on' : ''}" data-k="${ok}"><span class="key">${ok + 1}</span><span class="lt"><span class="l">Other…</span></span></button>`;
   const cur = qSel < ok ? normOpts[qSel] : null;
   const fig = Q.figure && figById(Q.figure);
   const stepHdr = Q.count > 1 ? `Q ${(Q.activeIndex || 0) + 1} / ${Q.count}` : String(Q.header || 'Question').toUpperCase();

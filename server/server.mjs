@@ -45,6 +45,47 @@ function readBody(req, limit = 1 << 20) {
     req.on('error', reject);
   });
 }
+function readRawBody(req, limit = 32 << 20) {
+  return new Promise((resolve, reject) => {
+    let n = 0; const chunks = [];
+    req.on('data', c => { n += c.length; if (n > limit) { reject(new Error('File too large (max 32 MB)')); req.destroy(); } else chunks.push(c); });
+    req.on('end', () => resolve(Buffer.concat(chunks)));
+    req.on('error', reject);
+  });
+}
+function saveOrResolveAttachment(buf, rawName, mtimeMs, sessionId) {
+  let baseName = 'attachment';
+  try { baseName = path.basename(decodeURIComponent(String(rawName || 'attachment'))); } catch { baseName = path.basename(String(rawName || 'attachment')); }
+  if (!baseName || baseName === '.' || baseName === '..') baseName = 'attachment';
+
+  // Fast O(1) lookup in session cwd + common user folders so dropped files keep their original path
+  const home = os.homedir();
+  const s = sessionId ? hub.get(sessionId) : null;
+  const dirs = [s && s.cwd, path.join(home, 'Desktop'), path.join(home, 'Downloads'), path.join(home, 'Documents'), path.join(home, 'Pictures')].filter(Boolean);
+  for (const dir of [...new Set(dirs)]) {
+    const cand = path.join(dir, baseName);
+    try {
+      const st = fs.statSync(cand);
+      if (!st.isFile() || st.size !== buf.length) continue;
+      if (buf.length <= (8 << 20)) {
+        if (fs.readFileSync(cand).equals(buf)) return { path: cand, matched: true, size: buf.length };
+      } else if (mtimeMs && Math.abs(st.mtimeMs - mtimeMs) < 5000) {
+        return { path: cand, matched: true, size: buf.length };
+      }
+    } catch {}
+  }
+
+  // Otherwise stage cleanly in ~/.claude-ui/attachments/ with a space-free filename
+  const attachDir = path.join(STATE, 'attachments');
+  fs.mkdirSync(attachDir, { recursive: true, mode: 0o700 });
+  const ext = path.extname(baseName).replace(/[^a-zA-Z0-9.]/g, '').slice(0, 12);
+  const stem = path.basename(baseName, path.extname(baseName)).replace(/[^a-zA-Z0-9._-]+/g, '_').replace(/^_+|_+$/g, '').slice(0, 48) || 'file';
+  const stamp = new Date().toISOString().replace(/[-:T]/g, '').slice(0, 14);
+  const rand = crypto.randomBytes(2).toString('hex');
+  const out = path.join(attachDir, `${stamp}-${rand}-${stem}${ext}`);
+  fs.writeFileSync(out, buf, { mode: 0o600 });
+  return { path: out, matched: false, size: buf.length };
+}
 function serveFile(res, file, inject) {
   fs.readFile(file, (err, data) => {
     if (err) return send(res, 404, 'not found', 'text/plain');
@@ -142,6 +183,11 @@ async function handler(req, res) {
 
     // from the page: same origin + token
     if (!ORIGINS.has(req.headers.origin || '') || !tokenOk(req.headers['x-cui-token'])) return send(res, 403, { error: 'forbidden' });
+    if (p === '/api/attach') {
+      const buf = await readRawBody(req, 32 << 20);
+      const out = saveOrResolveAttachment(buf, req.headers['x-attach-name'], +(req.headers['x-attach-mtime'] || 0), req.headers['x-attach-session'] || '');
+      return send(res, 200, out);
+    }
     if (p === '/api/sessions/new') return send(res, 200, await hub.launch(await readBody(req)));
     if (p === '/api/fleet/reply') return send(res, 200, await fleetReply(await readBody(req)));
     const m = p.match(/^\/api\/session\/([\w-]+)\/(prompt|key|answer|menu|html|file|end|swap|mcp)$/);

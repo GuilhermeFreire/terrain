@@ -4,8 +4,11 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import {
-  HOME, alive, readJson, slug, hms, clip, tail, newer, textOf, trimInput, CONSOLE_CONTEXT,
+  HOME, alive, readJson, writeJsonAtomic, normalizeMcpEntry, validateMcpInput,
+  slug, hms, clip, tail, newer, textOf, trimInput, CONSOLE_CONTEXT,
 } from './base.mjs';
+
+const CLAUDE_JSON = path.join(HOME, '.claude.json');
 
 const REG_DIR = path.join(HOME, '.claude', 'sessions');
 const PROJ_DIR = path.join(HOME, '.claude', 'projects');
@@ -505,4 +508,94 @@ export const claudeEngine = {
 
   extractHookSessionId(h) { return h.session_id || null; },
   extractStatusSessionId(j) { return j.session_id || null; },
+
+  listMcp(cwd) {
+    const out = [];
+    const seen = new Set();
+    const cj = readJson(CLAUDE_JSON) || {};
+    const proj = (cwd && cj.projects && cj.projects[cwd]) || {};
+    const disabledSet = new Set(Array.isArray(proj.disabledMcpjsonServers) ? proj.disabledMcpjsonServers : []);
+    const addMap = (map, scope, src) => {
+      if (!map || typeof map !== 'object') return;
+      for (const [name, cfg] of Object.entries(map)) {
+        const key = `${scope}:${name}`;
+        if (seen.has(key)) continue;
+        seen.add(key);
+        const dis = disabledSet.has(name) || !!cfg.disabled;
+        const item = normalizeMcpEntry(name, cfg, scope, src, dis);
+        if (item) out.push(item);
+      }
+    };
+    addMap(cj.mcpServers, 'global', CLAUDE_JSON);
+    if (cwd) {
+      addMap(proj.mcpServers, 'project', CLAUDE_JSON);
+      const mcpJson = path.join(cwd, '.mcp.json');
+      const mj = readJson(mcpJson);
+      if (mj) addMap(mj.mcpServers, 'project', mcpJson);
+    }
+    return out;
+  },
+
+  addMcp(cwd, body) {
+    const spec = validateMcpInput(body);
+    const entry = spec.transport === 'http'
+      ? Object.assign({ type: 'http', url: spec.url }, Object.keys(spec.headers).length ? { headers: spec.headers } : {})
+      : Object.assign({ type: 'stdio', command: spec.command, args: spec.args }, Object.keys(spec.env).length ? { env: spec.env } : {});
+    if (spec.scope === 'project' && cwd) {
+      const file = path.join(cwd, '.mcp.json');
+      const cur = readJson(file) || {};
+      if (!cur.mcpServers || typeof cur.mcpServers !== 'object') cur.mcpServers = {};
+      cur.mcpServers[spec.name] = entry;
+      writeJsonAtomic(file, cur, 0o644);
+    } else {
+      const cur = readJson(CLAUDE_JSON) || {};
+      if (!cur.mcpServers || typeof cur.mcpServers !== 'object') cur.mcpServers = {};
+      cur.mcpServers[spec.name] = entry;
+      writeJsonAtomic(CLAUDE_JSON, cur, 0o600);
+    }
+    return this.listMcp(cwd);
+  },
+
+  toggleMcp(cwd, { name, scope, disabled }) {
+    if (scope === 'project' && cwd) {
+      const cur = readJson(CLAUDE_JSON) || {};
+      if (!cur.projects) cur.projects = {};
+      if (!cur.projects[cwd]) cur.projects[cwd] = {};
+      const list = new Set(Array.isArray(cur.projects[cwd].disabledMcpjsonServers) ? cur.projects[cwd].disabledMcpjsonServers : []);
+      if (disabled) list.add(name); else list.delete(name);
+      cur.projects[cwd].disabledMcpjsonServers = [...list];
+      writeJsonAtomic(CLAUDE_JSON, cur, 0o600);
+      return this.listMcp(cwd);
+    }
+    const cur = readJson(CLAUDE_JSON);
+    if (!cur || !cur.mcpServers || !cur.mcpServers[name]) throw new Error(`MCP server "${name}" not found.`);
+    if (disabled) cur.mcpServers[name].disabled = true;
+    else delete cur.mcpServers[name].disabled;
+    writeJsonAtomic(CLAUDE_JSON, cur, 0o600);
+    return this.listMcp(cwd);
+  },
+
+  removeMcp(cwd, { name, scope }) {
+    if (scope === 'project' && cwd) {
+      const file = path.join(cwd, '.mcp.json');
+      const mj = readJson(file);
+      if (mj && mj.mcpServers && mj.mcpServers[name]) {
+        delete mj.mcpServers[name];
+        writeJsonAtomic(file, mj, 0o644);
+        return this.listMcp(cwd);
+      }
+      const cj = readJson(CLAUDE_JSON);
+      if (cj && cj.projects && cj.projects[cwd] && cj.projects[cwd].mcpServers && cj.projects[cwd].mcpServers[name]) {
+        delete cj.projects[cwd].mcpServers[name];
+        writeJsonAtomic(CLAUDE_JSON, cj, 0o600);
+        return this.listMcp(cwd);
+      }
+      throw new Error(`MCP server "${name}" not found in project config.`);
+    }
+    const cur = readJson(CLAUDE_JSON);
+    if (!cur || !cur.mcpServers || !cur.mcpServers[name]) throw new Error(`MCP server "${name}" not found.`);
+    delete cur.mcpServers[name];
+    writeJsonAtomic(CLAUDE_JSON, cur, 0o600);
+    return this.listMcp(cwd);
+  },
 };

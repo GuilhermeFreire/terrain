@@ -7,9 +7,11 @@ import path from 'node:path';
 import { execFile } from 'node:child_process';
 import {
   HOME, alive, hms, clip, tail, trimInput, CONSOLE_CONTEXT,
+  readJson, writeJsonAtomic, normalizeMcpEntry, validateMcpInput,
 } from './base.mjs';
 
 const AGY_DIR = path.join(HOME, '.gemini', 'antigravity-cli');
+const AGY_MCP_GLOBAL = path.join(HOME, '.gemini', 'config', 'mcp_config.json');
 const PRESENCE_DIR = path.join(AGY_DIR, 'presence');
 const BRAIN_DIR = path.join(AGY_DIR, 'brain');
 const ANNOT_DIR = path.join(AGY_DIR, 'annotations');
@@ -762,4 +764,56 @@ export const antigravityEngine = {
 
   extractHookSessionId(h) { return h.conversationId || h.session_id || null; },
   extractStatusSessionId(j) { return j.conversation_id || j.session_id || null; },
+
+  listMcp(cwd) {
+    const out = [];
+    const readFile = (p, scope) => {
+      const j = readJson(p);
+      const map = (j && j.mcpServers && typeof j.mcpServers === 'object') ? j.mcpServers : {};
+      for (const [name, cfg] of Object.entries(map)) {
+        const item = normalizeMcpEntry(name, cfg, scope, p);
+        if (item) out.push(item);
+      }
+    };
+    readFile(AGY_MCP_GLOBAL, 'global');
+    if (cwd) readFile(path.join(cwd, '.agents', 'mcp_config.json'), 'project');
+    return out;
+  },
+
+  addMcp(cwd, body) {
+    const spec = validateMcpInput(body);
+    const file = spec.scope === 'project' && cwd ? path.join(cwd, '.agents', 'mcp_config.json') : AGY_MCP_GLOBAL;
+    const cur = readJson(file) || {};
+    if (!cur.mcpServers || typeof cur.mcpServers !== 'object') cur.mcpServers = {};
+    if (spec.transport === 'http') {
+      const entry = { serverUrl: spec.url };
+      if (Object.keys(spec.headers).length) entry.headers = spec.headers;
+      cur.mcpServers[spec.name] = entry;
+    } else {
+      const entry = { command: spec.command, args: spec.args };
+      if (Object.keys(spec.env).length) entry.env = spec.env;
+      cur.mcpServers[spec.name] = entry;
+    }
+    writeJsonAtomic(file, cur, spec.scope === 'project' ? 0o644 : 0o600);
+    return this.listMcp(cwd);
+  },
+
+  toggleMcp(cwd, { name, scope, disabled }) {
+    const file = scope === 'project' && cwd ? path.join(cwd, '.agents', 'mcp_config.json') : AGY_MCP_GLOBAL;
+    const cur = readJson(file);
+    if (!cur || !cur.mcpServers || !cur.mcpServers[name]) throw new Error(`MCP server "${name}" not found.`);
+    if (disabled) cur.mcpServers[name].disabled = true;
+    else delete cur.mcpServers[name].disabled;
+    writeJsonAtomic(file, cur, scope === 'project' ? 0o644 : 0o600);
+    return this.listMcp(cwd);
+  },
+
+  removeMcp(cwd, { name, scope }) {
+    const file = scope === 'project' && cwd ? path.join(cwd, '.agents', 'mcp_config.json') : AGY_MCP_GLOBAL;
+    const cur = readJson(file);
+    if (!cur || !cur.mcpServers || !cur.mcpServers[name]) throw new Error(`MCP server "${name}" not found.`);
+    delete cur.mcpServers[name];
+    writeJsonAtomic(file, cur, scope === 'project' ? 0o644 : 0o600);
+    return this.listMcp(cwd);
+  },
 };

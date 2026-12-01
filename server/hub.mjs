@@ -611,7 +611,7 @@ class Session {
       todos: this.todos,
       subagents: this.agents.map(a => Object.assign({}, a, { seconds: a.status === 'running' && a.startMs ? Math.round((now - a.startMs) / 1000) : a.seconds })),
       backgroundTasks: this.bg.slice(-8).map(b => Object.assign({}, b, { seconds: b.startMs ? Math.round(((b.status === 'running' || b.status === 'watching' ? now : b.endMs || b.startMs)) - b.startMs) / 1000 : 0 })),
-      mcpServers: [],
+      mcpServers: this.listMcp(),
       repo: {
         name: path.basename(this.cwd || ''),
         dirs: dirTree(repo.counts, touched.map(t => t.path).concat((repo.hot || []).map(h => h.path))),
@@ -675,6 +675,49 @@ class Session {
       update: latestInstalled && reg.version && newer(latestInstalled, reg.version) ? { current: reg.version, latest: latestInstalled } : null,
       figures: {},
     };
+  }
+
+  listMcp(force = false) {
+    if (!this.engine.listMcp) return [];
+    const now = Date.now();
+    if (!force && this._mcpCache && now - this._mcpCache.at < 3000) return this._mcpCache.items;
+    let items = [];
+    try { items = this.engine.listMcp(this.cwd); } catch {}
+    this._mcpCache = { at: now, items };
+    return items;
+  }
+
+  mcpSummary() {
+    const servers = this.listMcp(true);
+    const otherEngines = [];
+    for (const eng of listEngines()) {
+      if (eng.id === this.engine.id || !eng.listMcp) continue;
+      let list = [];
+      try { list = eng.listMcp(this.cwd); } catch {}
+      for (const item of list) {
+        otherEngines.push(Object.assign({}, item, { engineId: eng.id, engineLabel: eng.label, engineShort: eng.shortLabel, engineAccent: eng.theme.accent }));
+      }
+    }
+    return { engine: publicEngineInfo(this.engine), cwd: tilde(this.cwd), servers, otherEngines };
+  }
+
+  mutateMcp(body) {
+    const act = body && body.action;
+    if (act === 'add') {
+      if (!this.engine.addMcp) throw new Error(`${this.engine.label} does not support adding MCP servers here.`);
+      this.engine.addMcp(this.cwd, body);
+    } else if (act === 'toggle') {
+      if (!this.engine.toggleMcp) throw new Error(`${this.engine.label} does not support toggling MCP servers here.`);
+      this.engine.toggleMcp(this.cwd, body);
+    } else if (act === 'remove') {
+      if (!this.engine.removeMcp) throw new Error(`${this.engine.label} does not support removing MCP servers here.`);
+      this.engine.removeMcp(this.cwd, body);
+    } else {
+      throw new Error('Unknown MCP action');
+    }
+    this._mcpCache = null;
+    this.rev++;
+    return this.mcpSummary();
   }
 
   peekTitle() {

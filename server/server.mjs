@@ -100,6 +100,13 @@ async function handler(req, res) {
       if (p === '/api/fleet') { if (!tokenOk(url.searchParams.get('t'))) return send(res, 401, 'token'); return send(res, 200, await fleetView(url.searchParams.get('fresh') === '1')); }
       if (p === '/api/folders') { if (!tokenOk(url.searchParams.get('t'))) return send(res, 401, 'token'); return send(res, 200, hub.folders()); }
       if (p === '/api/engines') { if (!tokenOk(url.searchParams.get('t'))) return send(res, 401, 'token'); return send(res, 200, listPublicEngines()); }
+      const gm = p.match(/^\/api\/session\/([\w-]+)\/mcp$/);
+      if (gm) {
+        if (!tokenOk(url.searchParams.get('t'))) return send(res, 401, 'token');
+        const s = hub.get(gm[1]);
+        if (!s) return send(res, 404, { error: 'That session has ended.' });
+        return send(res, 200, s.mcpSummary());
+      }
       if (p === '/api/image') {
         if (!tokenOk(url.searchParams.get('t'))) return send(res, 401, 'token');
         const s = hub.get(url.searchParams.get('id') || url.searchParams.get('pid')), im = s && s.imgData.get(url.searchParams.get('key'));
@@ -137,7 +144,7 @@ async function handler(req, res) {
     if (!ORIGINS.has(req.headers.origin || '') || !tokenOk(req.headers['x-cui-token'])) return send(res, 403, { error: 'forbidden' });
     if (p === '/api/sessions/new') return send(res, 200, await hub.launch(await readBody(req)));
     if (p === '/api/fleet/reply') return send(res, 200, await fleetReply(await readBody(req)));
-    const m = p.match(/^\/api\/session\/([\w-]+)\/(prompt|key|answer|menu|html|file|end|swap)$/);
+    const m = p.match(/^\/api\/session\/([\w-]+)\/(prompt|key|answer|menu|html|file|end|swap|mcp)$/);
     if (!m) return send(res, 404, { error: 'not found' });
     const body = await readBody(req);
     if (m[2] === 'swap') return send(res, 200, await hub.swap(m[1], body));
@@ -149,6 +156,7 @@ async function handler(req, res) {
     else if (m[2] === 'html') return send(res, 200, s.page(body.target));
     else if (m[2] === 'file') return send(res, 200, s.readFile(body.target));
     else if (m[2] === 'end') return send(res, 200, await s.end());
+    else if (m[2] === 'mcp') { const resMcp = s.mutateMcp(body); hub.changed(s); return send(res, 200, resMcp); }
     else await s.answer(body);
     hub.changed(s);
     return send(res, 200, { ok: true });

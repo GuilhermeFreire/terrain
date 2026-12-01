@@ -1106,6 +1106,58 @@ body.fm-on #app *,body.fm-on #app *::before,body.fm-on #app *::after{animation-p
 #newS .nsa{display:flex;justify-content:flex-end;gap:8px;padding:10px 14px 12px}
 #newS .btn.go{border-color:var(--green);background:var(--green);color:#04060c}
 #newS .btn.go:disabled{opacity:.6}
+/* ---------- MCP manager modal ---------- */
+.mc{cursor:pointer;padding:2px 5px;border:1px solid rgba(151,160,177,.18);background:rgba(0,0,0,.22)}
+.mc:hover{border-color:var(--c);background:rgba(255,255,255,.04)}
+.mc.disabled{opacity:.55}
+.mc.disabled i{background:transparent;box-shadow:none;border:1.5px solid var(--dim2)}
+.mcp-hbtn{margin-left:5px;padding:2px 5px;border:1px solid var(--line2);font:700 9.5px/1 var(--cond);letter-spacing:.14em;color:var(--dim);cursor:pointer}
+.mcp-hbtn:hover{color:var(--green);border-color:var(--green)}
+.mcp-hbtn.add{color:var(--green);border-color:rgba(var(--accent-rgb),.55)}
+#mcpMod{display:none;position:fixed;inset:0;z-index:210;background:rgba(2,4,8,.68);align-items:flex-start;justify-content:center;padding:8vh 16px 24px;overflow:auto}
+#mcpMod.on{display:flex}
+#mcpMod .mb{width:min(680px,100%);background:var(--panel2);border:1px solid var(--green);box-shadow:0 0 0 1px rgba(var(--accent-rgb),.2),0 30px 90px rgba(0,0,0,.85)}
+#mcpMod .mh{display:flex;align-items:baseline;gap:10px;padding:9px 14px;border-bottom:1px solid rgba(var(--accent-rgb),.3);background:linear-gradient(90deg,rgba(var(--accent-rgb),.12),transparent)}
+#mcpMod .mh h2{margin:0;font:700 11px/1 var(--cond);letter-spacing:.2em;color:var(--dim)}
+#mcpMod .mh .jp{order:-1;font:600 24px/1 var(--jp);color:var(--green);letter-spacing:.12em}
+#mcpMod .mh .x{margin-left:auto;font:700 11px var(--cond);letter-spacing:.16em;color:var(--dim);cursor:pointer}
+#mcpMod .mh .x:hover{color:var(--cream)}
+#mcpMod .ms{padding:10px 14px;border-bottom:1px dashed rgba(151,160,177,.2)}
+#mcpMod .ms:last-child{border-bottom:0}
+#mcpMod .mk{font:700 10.5px/1 var(--cond);letter-spacing:.17em;color:var(--dim);text-transform:uppercase;margin-bottom:7px;display:flex;align-items:center;gap:8px}
+#mcpMod .mk span{color:var(--dim2);letter-spacing:.08em;font-weight:500}
+#mcpMod .mlist{display:grid;gap:5px;max-height:190px;overflow:auto}
+#mcpMod .mrow{display:grid;grid-template-columns:8px minmax(0,1fr) auto;gap:8px;align-items:center;padding:6px 8px;border:1px solid rgba(151,160,177,.18);background:rgba(0,0,0,.3)}
+#mcpMod .mrow.dis{opacity:.55}
+#mcpMod .mrow .dot{width:7px;height:7px;background:var(--green);box-shadow:0 0 6px var(--green)}
+#mcpMod .mrow.dis .dot{background:transparent;box-shadow:none;border:1.5px solid var(--dim2)}
+#mcpMod .mrow .mn{font:600 13px/1.2 var(--mono);color:var(--cream);display:flex;align-items:center;gap:6px;flex-wrap:wrap}
+#mcpMod .mrow .mt{font:700 9px/1 var(--cond);letter-spacing:.12em;padding:2px 4px;border:1px solid var(--line2);color:var(--cyan)}
+#mcpMod .mrow .mt.sc{color:var(--dim);border-color:rgba(151,160,177,.3)}
+#mcpMod .mrow .md{font:11.5px/1.35 var(--mono);color:var(--dim);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+#mcpMod .mrow .ma{display:flex;gap:5px;flex:none}
+#mcpMod .mrow .ma button{padding:3px 7px;border:1px solid rgba(151,160,177,.3);font:700 10px/1 var(--cond);letter-spacing:.13em;color:var(--dim);cursor:pointer}
+#mcpMod .mrow .ma button:hover{color:var(--cream);border-color:var(--cream)}
+#mcpMod .mrow .ma button.rm:hover{color:var(--red);border-color:var(--red)}
+#mcpMod .chips{display:flex;flex-wrap:wrap;gap:5px}
+#mcpMod .mchip{display:inline-flex;align-items:center;gap:5px;padding:4px 8px;border:1px solid rgba(53,208,255,.4);background:rgba(53,208,255,.08);font:700 10.5px/1 var(--cond);letter-spacing:.12em;color:var(--cyan);cursor:pointer}
+#mcpMod .mchip:hover{background:rgba(53,208,255,.2);color:#fff}
+#mcpMod .mchip.imp{border-color:color-mix(in srgb,var(--ec) 60%,transparent);color:var(--ec);background:color-mix(in srgb,var(--ec) 10%,transparent)}
+#mcpMod .mchip.imp:hover{background:color-mix(in srgb,var(--ec) 22%,transparent);color:#fff}
+#mcpMod .fg{display:grid;gap:9px}
+#mcpMod .frow{display:grid;grid-template-columns:1fr auto auto;gap:8px;align-items:end}
+#mcpMod .fl{display:grid;gap:4px}
+#mcpMod input,#mcpMod textarea{background:rgba(0,0,0,.45);border:1px solid rgba(234,228,214,.25);color:var(--cream);font:12.5px/1.45 var(--mono);padding:6px 8px;outline:0;resize:vertical}
+#mcpMod input:focus,#mcpMod textarea:focus{border-color:var(--green)}
+#mcpMod .seg{display:flex;gap:4px}
+#mcpMod .seg button{padding:6px 9px;border:1px solid rgba(234,228,214,.22);font:700 11px/1 var(--cond);letter-spacing:.12em;color:var(--dim);cursor:pointer}
+#mcpMod .seg button.on{border-color:var(--green);color:var(--green);background:rgba(var(--accent-rgb),.1)}
+#mcpMod .err{font:12px/1.4 var(--plex);color:var(--red);margin-top:6px}
+#mcpMod .err:empty{display:none}
+#mcpMod .note{font:11.5px/1.45 var(--plex);color:var(--dim);margin-top:6px}
+#mcpMod .note code{color:var(--cream)}
+#mcpMod .act{display:flex;align-items:center;gap:8px;justify-content:flex-end;padding:10px 14px 12px}
+#mcpMod .btn.go{border-color:var(--green);background:var(--green);color:#04060c}
 /* ---------- a dialog on Claude's screen that no hook announces (folder trust, menus) ---------- */
 #menu{display:none;position:absolute;z-index:20;left:50%;bottom:12px;transform:translateX(-50%);width:min(760px,calc(100% - 24px));background:var(--panel2);border:1px solid var(--cyan);box-shadow:0 0 0 1px rgba(53,208,255,.2),0 20px 70px rgba(0,0,0,.75)}
 body[data-state=menu] #menu{display:block}
@@ -1240,6 +1292,7 @@ body[data-state=menu] #menu{display:block}
 <div id="toast"></div>
 <div id="swapPop"></div>
 <div id="newS"></div>
+<div id="mcpMod"></div>
 <nav id="demo"></nav>
 
 <script>
@@ -2027,12 +2080,13 @@ function renderRight(){
       ${b.progressPct != null ? `<div class="prog" style="margin-top:4px"><i style="width:${b.progressPct}%"></i></div>` : ''}
 </div>`;
   }).join('');
-  const mcs = { connected:['','var(--green)'], failed:['FAILED','var(--red)'], needs_auth:['AUTH','var(--orange)'] };
-  const mcp = F.mcpServers.map(m => {
-    const c = mcs[m.status] || [m.status.toUpperCase(), 'var(--mag)'];
-    return `<span class="mc ${m.status}" style="--c:${c[1]}" data-tip="${esc(m.name + ' · ' + m.status + (m.tools ? ' · ' + m.tools + ' tools' : '') + (m.error ? '\n' + m.error : ''))}"><i></i>${esc(m.name)}${c[0] ? `<em>${c[0]}</em>` : ''}</span>`;
+  const mcs = { connected:['','var(--green)'], disabled:['OFF','var(--dim2)'], failed:['FAILED','var(--red)'], needs_auth:['AUTH','var(--orange)'] };
+  const mcp = (F.mcpServers || []).map(m => {
+    const c = mcs[m.status] || [String(m.status || '').toUpperCase(), 'var(--mag)'];
+    const det = m.url || [m.command, ...(m.args || [])].filter(Boolean).join(' ');
+    return `<button class="mc ${esc(m.status)}" data-mcpopen="1" style="--c:${c[1]}" data-tip="${esc(m.name + ' · ' + m.transport.toUpperCase() + ' · ' + m.scope + (det ? '\n' + det : '') + (m.sourcePath ? '\n' + m.sourcePath : '') + '\nClick to manage MCP servers')}"><i></i>${esc(m.name)}${c[0] ? `<em>${c[0]}</em>` : ''}</button>`;
   }).join('');
-  const conn = F.mcpServers.filter(m => m.status === 'connected').length;
+  const conn = (F.mcpServers || []).filter(m => m.status === 'connected').length;
   $('#rightRest').innerHTML = `
     <div class="pn"><div class="ph">Context <span class="jp">文脈</span><span class="meta">/context · /cost</span></div><div class="pb">
       <div class="ctxTop"><div class="big">${Math.round(pct * 100)}<small>%</small></div>
@@ -2045,7 +2099,7 @@ function renderRight(){
     <div class="pn"><div class="ph">Sequence <span class="jp">工程</span><span class="meta">${F.todos.filter(t => t.status === 'completed').length}/${F.todos.length} DONE</span></div><div class="pb" style="padding-top:4px;padding-bottom:5px">${todos || `<div class="empty">No plan yet. ${esc(curEngine().label)} writes one for multi-step work.</div>`}</div></div>
     <div class="pn"><div class="ph">Subagents <span class="jp">分体</span><span class="meta">${F.subagents.filter(a => a.status === 'running').length} ACTIVE · /agents</span></div><div class="pb" style="padding-top:1px;padding-bottom:2px">${ags || '<div class="empty" style="padding:3px 0">None yet</div>'}</div></div>
     <div class="pn"><div class="ph">Background <span class="jp">背景</span><span class="meta">${F.backgroundTasks.length} TASKS</span></div><div class="pb" style="padding-top:3px;padding-bottom:5px">${bgs || '<div class="empty">Nothing running</div>'}</div></div>
-    ${F.mcpServers.length ? `<div class="pn"><div class="ph">MCP <span class="jp">接続</span><span class="meta">${conn}/${F.mcpServers.length} LINKED · /mcp</span></div><div class="pb mcp">${mcp}</div></div>` : ''}`;
+    <div class="pn"><div class="ph">MCP <span class="jp">接続</span><span class="meta">${conn}/${(F.mcpServers || []).length}${F.meta.wrapped ? `<button class="mcp-hbtn" data-mcpslash="1" data-tip="Send /mcp to this session for live status & OAuth">/MCP</button>` : ''}<button class="mcp-hbtn add" data-mcpopen="1" data-tip="Add, import, enable/disable, or remove MCP servers for ${esc(curEngine().label)}">+ MANAGE</button></span></div><div class="pb mcp">${mcp || `<div class="empty">No MCP servers configured for ${esc(curEngine().label)} · click <b>+ MANAGE</b> to add one</div>`}</div></div>`;
 }
 
 // pull requests this session is about: its branch's PR, then ones it mentioned (gh, refreshed live)
@@ -3617,6 +3671,11 @@ document.addEventListener('keydown', e => {
     else if (e.key === 'Enter' && document.activeElement && document.activeElement.id === 'nsDir'){ e.preventDefault(); $('#nsMsg').focus(); }
     return;
   }
+  if ($('#mcpMod').classList.contains('on')){
+    if (e.key === 'Escape') closeMcpModal();
+    else if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)){ e.preventDefault(); saveMcpServer(); }
+    return;
+  }
   if (fleetX && e.key === 'Escape' && !inInput && state !== 'permission' && state !== 'question' && state !== 'menu'){ setFleetX(false); return; }
   if (e.key === 'Tab' && e.shiftKey){ e.preventDefault(); cycleMode(); return; }
   if (state === 'permission'){
@@ -4423,6 +4482,7 @@ function selectSession(id){
   const sid = String(id || '');
   if (sid === SID && es && F) return;
   closeSwapPop();
+  closeMcpModal();
   stashPrompt(); promptDraftKey = null;
   const inp = $('#inp'); if (inp) inp.value = '';
   SID = sid;
@@ -4484,6 +4544,245 @@ function render(){
   if (n && n.at !== lastNotice){ lastNotice = n.at; if (n.type !== 'permission_prompt' && n.type !== 'idle_prompt') toast(n.message); }
 }
 $('#sessions').addEventListener('click', e => { if (e.target.closest('#newBtn')){ openNew(); return; } const sv = e.target.closest('[data-sv]'); if (sv){ setSessView(sv.dataset.sv); return; } const hv = e.target.closest('.hv'); if (hv){ if (hv.dataset.new) openNew(); else selectSession(hv.dataset.sid || hv.dataset.pid); return; } const x = e.target.closest('[data-end]'); if (x){ e.stopPropagation(); endSession(x.dataset.end, x); return; } const r = e.target.closest('.srow'); if (r) selectSession(r.dataset.sid || r.dataset.pid); });
+
+$('#rightRest').addEventListener('click', e => {
+  if (e.target.closest('[data-mcpopen]')){ openMcpModal(); return; }
+  if (e.target.closest('[data-mcpslash]')){
+    if (!needLink()) return;
+    act('prompt', { text:'/mcp' }).then(() => toast('Sent /mcp to session')).catch(err => toast(err.message));
+  }
+});
+
+/* =================== MCP MANAGER =================== */
+const MCP_PRESETS = [
+  { label:'Notion', name:'notion', transport:'http', url:'https://mcp.notion.com/mcp', tip:'Official Notion remote MCP (OAuth via /mcp)' },
+  { label:'Linear', name:'linear', transport:'http', url:'https://mcp.linear.app/mcp', tip:'Official Linear remote MCP (OAuth via /mcp)' },
+  { label:'GitHub', name:'github', transport:'http', url:'https://api.githubcopilot.com/mcp/', tip:'GitHub remote MCP' },
+  { label:'Filesystem', name:'filesystem', transport:'stdio', command:'npx', args:'-y @modelcontextprotocol/server-filesystem .', tip:'Local stdio filesystem MCP server' },
+];
+let mcpSt = { data:null, loading:false, saving:false, err:'', name:'', transport:'http', scope:'global', url:'', headers:'', command:'', args:'', env:'' };
+
+function resetMcpForm(){
+  Object.assign(mcpSt, { err:'', name:'', transport:'http', scope:'global', url:'', headers:'', command:'', args:'', env:'' });
+}
+function syncMcpForm(){
+  const g = id => { const el = $(id); return el ? el.value : null; };
+  const n = g('#mcpName'); if (n != null) mcpSt.name = n;
+  const u = g('#mcpUrl'); if (u != null) mcpSt.url = u;
+  const h = g('#mcpHeaders'); if (h != null) mcpSt.headers = h;
+  const c = g('#mcpCmd'); if (c != null) mcpSt.command = c;
+  const a = g('#mcpArgs'); if (a != null) mcpSt.args = a;
+  const ev = g('#mcpEnv'); if (ev != null) mcpSt.env = ev;
+}
+function parseKvLines(text, sep){
+  const out = {};
+  for (const raw of String(text || '').split('\n')){
+    const line = raw.trim(); if (!line || line.startsWith('#')) continue;
+    const i = line.indexOf(sep); if (i <= 0) continue;
+    const k = line.slice(0, i).trim(), v = line.slice(i + 1).trim();
+    if (k) out[k] = v;
+  }
+  return out;
+}
+function closeMcpModal(){
+  const m = $('#mcpMod'); if (!m) return;
+  m.classList.remove('on'); m.innerHTML = '';
+}
+async function openMcpModal(){
+  const target = SID || PID;
+  if (!target){ toast('No active session selected'); return; }
+  resetMcpForm();
+  mcpSt.loading = true; mcpSt.data = null;
+  const m = $('#mcpMod');
+  m.classList.add('on');
+  renderMcpModal();
+  try {
+    const r = await fetch(`/api/session/${encodeURIComponent(target)}/mcp?t=${encodeURIComponent(TOKEN)}`, { cache:'no-store' });
+    const j = await r.json().catch(() => ({}));
+    if (!r.ok) throw new Error(j.error || 'Could not load MCP config');
+    mcpSt.data = j;
+  } catch (e){ mcpSt.err = e.message; }
+  mcpSt.loading = false;
+  if (m.classList.contains('on')) renderMcpModal();
+}
+function renderMcpModal(){
+  const m = $('#mcpMod'); if (!m || !m.classList.contains('on')) return;
+  const d = mcpSt.data;
+  const eng = (d && d.engine) || curEngine();
+  const servers = (d && d.servers) || [];
+  const installed = new Set(servers.map(s => s.name));
+  const imports = ((d && d.otherEngines) || []).filter(s => !installed.has(s.name));
+  const isHttp = mcpSt.transport !== 'stdio';
+  const cfgNote = eng.id === 'antigravity'
+    ? 'Writes to <code>~/.gemini/config/mcp_config.json</code> (global) or <code>.agents/mcp_config.json</code> (project).'
+    : 'Writes to <code>~/.claude.json</code> (global) or <code>.mcp.json</code> (project).';
+
+  const rows = mcpSt.loading
+    ? '<div class="empty">Reading MCP configuration…</div>'
+    : servers.length ? servers.map((s, idx) => {
+        const det = s.url || [s.command, ...(s.args || [])].filter(Boolean).join(' ');
+        const extras = [s.headerKeys && s.headerKeys.length ? `${s.headerKeys.length} hdr` : '', s.envKeys && s.envKeys.length ? `${s.envKeys.length} env` : ''].filter(Boolean).join(' · ');
+        return `<div class="mrow${s.disabled ? ' dis' : ''}">
+          <span class="dot"></span>
+          <div style="min-width:0">
+            <div class="mn">${esc(s.name)}<span class="mt">${esc(s.transport.toUpperCase())}</span><span class="mt sc">${esc(s.scope.toUpperCase())}</span>${s.disabled ? '<span class="mt sc">DISABLED</span>' : ''}${extras ? `<span class="mt sc">${esc(extras)}</span>` : ''}</div>
+            <div class="md" title="${esc(det + (s.sourcePath ? ' · ' + s.sourcePath : ''))}">${esc(det || s.sourcePath || '')}</div>
+          </div>
+          <div class="ma">
+            <button data-mcpedit="${idx}" title="Load into form to edit">EDIT</button>
+            <button data-mcptog="${idx}">${s.disabled ? 'ENABLE' : 'DISABLE'}</button>
+            <button class="rm" data-mcprm="${idx}" title="Remove server">✕</button>
+          </div>
+        </div>`;
+      }).join('')
+    : `<div class="empty">No MCP servers configured for ${esc(eng.label)} yet.</div>`;
+
+  const impHtml = imports.length ? `<div class="ms">
+    <div class="mk">Import from another engine <span>1-click prefill</span></div>
+    <div class="chips">${imports.map((s, idx) => {
+      const hasSecrets = (s.headerKeys && s.headerKeys.length) || (s.envKeys && s.envKeys.length);
+      const det = s.url || [s.command, ...(s.args || [])].filter(Boolean).join(' ');
+      return `<button class="mchip imp" data-mcpimp="${idx}" style="--ec:${esc(s.engineAccent || '#39FF88')}" data-tip="${esc(`From ${s.engineLabel} (${s.scope})\n${det}${hasSecrets ? '\nNote: headers/env values are redacted and not auto-copied' : ''}`)}">⇄ ${esc(s.name)} <span>(${esc(s.engineShort || s.engineId.toUpperCase())})</span></button>`;
+    }).join('')}</div>
+  </div>` : '';
+
+  const preHtml = `<div class="ms">
+    <div class="mk">Quick presets <span>click to prefill</span></div>
+    <div class="chips">${MCP_PRESETS.map((p, idx) => `<button class="mchip" data-mcppre="${idx}" data-tip="${esc(p.tip)}">+ ${esc(p.label)}</button>`).join('')}</div>
+  </div>`;
+
+  m.innerHTML = `<div class="mb">
+    <div class="mh"><span class="jp">接続</span><h2>MCP SERVERS · ${esc(eng.label.toUpperCase())}</h2><button class="x" data-mcpclose="1">✕ ESC</button></div>
+    <div class="ms"><div class="mk">Configured <span>${servers.length} server${servers.length === 1 ? '' : 's'}</span></div><div class="mlist">${rows}</div></div>
+    ${impHtml}
+    ${preHtml}
+    <div class="ms">
+      <div class="mk">Add / update server <span>${esc(eng.label)}</span></div>
+      <div class="fg">
+        <div class="frow">
+          <label class="fl"><span class="mk" style="margin:0">Name</span><input id="mcpName" type="text" spellcheck="false" placeholder="notion" value="${esc(mcpSt.name)}"></label>
+          <div class="fl"><span class="mk" style="margin:0">Transport</span><div class="seg"><button type="button" data-mcptr="http" class="${isHttp ? 'on' : ''}">HTTP</button><button type="button" data-mcptr="stdio" class="${!isHttp ? 'on' : ''}">STDIO</button></div></div>
+          <div class="fl"><span class="mk" style="margin:0">Scope</span><div class="seg"><button type="button" data-mcpsc="global" class="${mcpSt.scope !== 'project' ? 'on' : ''}">GLOBAL</button><button type="button" data-mcpsc="project" class="${mcpSt.scope === 'project' ? 'on' : ''}">PROJECT</button></div></div>
+        </div>
+        ${isHttp ? `
+          <label class="fl"><span class="mk" style="margin:0">Server URL</span><input id="mcpUrl" type="text" spellcheck="false" placeholder="https://mcp.notion.com/mcp" value="${esc(mcpSt.url)}"></label>
+          <label class="fl"><span class="mk" style="margin:0">Headers <span>optional · one per line: Key: Value</span></span><textarea id="mcpHeaders" rows="2" spellcheck="false" placeholder="Authorization: Bearer ...">${esc(mcpSt.headers)}</textarea></label>
+        ` : `
+          <div class="frow" style="grid-template-columns:1fr 1.6fr">
+            <label class="fl"><span class="mk" style="margin:0">Command</span><input id="mcpCmd" type="text" spellcheck="false" placeholder="npx" value="${esc(mcpSt.command)}"></label>
+            <label class="fl"><span class="mk" style="margin:0">Args</span><input id="mcpArgs" type="text" spellcheck="false" placeholder="-y @modelcontextprotocol/server-filesystem ." value="${esc(mcpSt.args)}"></label>
+          </div>
+          <label class="fl"><span class="mk" style="margin:0">Environment <span>optional · one per line: KEY=value</span></span><textarea id="mcpEnv" rows="2" spellcheck="false" placeholder="API_KEY=...">${esc(mcpSt.env)}</textarea></label>
+        `}
+      </div>
+      <div class="err">${esc(mcpSt.err)}</div>
+      <div class="note">${cfgNote} Run <code>/mcp</code> or restart the session to connect &amp; complete OAuth sign-in.</div>
+    </div>
+    <div class="act">
+      ${F && F.meta && F.meta.wrapped ? '<button class="btn" data-mcprun="1" style="margin-right:auto">Run /mcp</button>' : ''}
+      <button class="btn" data-mcpclose="1">Cancel</button>
+      <button class="btn go" data-mcpsave="1" ${mcpSt.saving ? 'disabled' : ''}>${mcpSt.saving ? 'Saving…' : 'Save ⌘⏎'}</button>
+    </div>
+  </div>`;
+}
+async function saveMcpServer(){
+  if (mcpSt.saving) return;
+  syncMcpForm();
+  mcpSt.err = '';
+  const body = { action:'add', name:mcpSt.name.trim(), transport:mcpSt.transport, scope:mcpSt.scope };
+  if (mcpSt.transport === 'stdio'){
+    body.command = mcpSt.command.trim();
+    body.args = mcpSt.args.trim();
+    const env = parseKvLines(mcpSt.env, '=');
+    if (Object.keys(env).length) body.env = env;
+  } else {
+    body.url = mcpSt.url.trim();
+    const headers = parseKvLines(mcpSt.headers, ':');
+    if (Object.keys(headers).length) body.headers = headers;
+  }
+  mcpSt.saving = true; renderMcpModal();
+  try {
+    const res = await act('mcp', body);
+    const savedName = body.name;
+    mcpSt.data = res;
+    resetMcpForm();
+    toast(`Saved MCP "${savedName}" · run /mcp or restart to connect`);
+  } catch (e){ mcpSt.err = e.message; }
+  mcpSt.saving = false; renderMcpModal();
+}
+async function toggleMcpServer(idx){
+  const s = mcpSt.data && mcpSt.data.servers && mcpSt.data.servers[idx];
+  if (!s) return;
+  mcpSt.err = '';
+  try {
+    mcpSt.data = await act('mcp', { action:'toggle', name:s.name, scope:s.scope, disabled:!s.disabled });
+    toast(`${s.disabled ? 'Enabled' : 'Disabled'} MCP "${s.name}"`);
+  } catch (e){ mcpSt.err = e.message; }
+  renderMcpModal();
+}
+async function removeMcpServer(idx){
+  const s = mcpSt.data && mcpSt.data.servers && mcpSt.data.servers[idx];
+  if (!s) return;
+  mcpSt.err = '';
+  try {
+    mcpSt.data = await act('mcp', { action:'remove', name:s.name, scope:s.scope });
+    toast(`Removed MCP "${s.name}"`);
+  } catch (e){ mcpSt.err = e.message; }
+  renderMcpModal();
+}
+$('#mcpMod').addEventListener('click', e => {
+  if (e.target === $('#mcpMod') || e.target.closest('[data-mcpclose]')){ closeMcpModal(); return; }
+  const tr = e.target.closest('[data-mcptr]');
+  if (tr){ syncMcpForm(); mcpSt.transport = tr.dataset.mcptr; mcpSt.err = ''; renderMcpModal(); return; }
+  const sc = e.target.closest('[data-mcpsc]');
+  if (sc){ syncMcpForm(); mcpSt.scope = sc.dataset.mcpsc; mcpSt.err = ''; renderMcpModal(); return; }
+  const pre = e.target.closest('[data-mcppre]');
+  if (pre){
+    const p = MCP_PRESETS[+pre.dataset.mcppre]; if (!p) return;
+    Object.assign(mcpSt, { err:'', name:p.name, transport:p.transport, url:p.url || '', headers:'', command:p.command || '', args:p.args || '', env:'' });
+    renderMcpModal();
+    const saveBtn = $('[data-mcpsave]', $('#mcpMod')); if (saveBtn) saveBtn.focus();
+    return;
+  }
+  const imp = e.target.closest('[data-mcpimp]');
+  if (imp){
+    const servers = (mcpSt.data && mcpSt.data.servers) || [];
+    const installed = new Set(servers.map(s => s.name));
+    const imports = ((mcpSt.data && mcpSt.data.otherEngines) || []).filter(s => !installed.has(s.name));
+    const s = imports[+imp.dataset.mcpimp]; if (!s) return;
+    Object.assign(mcpSt, {
+      err:'', name:s.name, transport:s.transport === 'stdio' ? 'stdio' : 'http',
+      url:s.url || '', headers:'', command:s.command || '', args:(s.args || []).join(' '), env:'',
+    });
+    renderMcpModal();
+    const hasSecrets = (s.headerKeys && s.headerKeys.length) || (s.envKeys && s.envKeys.length);
+    if (hasSecrets) toast(`Prefilled "${s.name}" · re-enter redacted headers/env if needed`);
+    else { const saveBtn = $('[data-mcpsave]', $('#mcpMod')); if (saveBtn) saveBtn.focus(); }
+    return;
+  }
+  const ed = e.target.closest('[data-mcpedit]');
+  if (ed){
+    const s = mcpSt.data && mcpSt.data.servers && mcpSt.data.servers[+ed.dataset.mcpedit]; if (!s) return;
+    Object.assign(mcpSt, {
+      err:'', name:s.name, scope:s.scope === 'project' ? 'project' : 'global',
+      transport:s.transport === 'stdio' ? 'stdio' : 'http',
+      url:s.url || '', headers:'', command:s.command || '', args:(s.args || []).join(' '), env:'',
+    });
+    renderMcpModal();
+    const nameEl = $('#mcpName'); if (nameEl) nameEl.focus();
+    return;
+  }
+  const tog = e.target.closest('[data-mcptog]');
+  if (tog){ toggleMcpServer(+tog.dataset.mcptog); return; }
+  const rm = e.target.closest('[data-mcprm]');
+  if (rm){ removeMcpServer(+rm.dataset.mcprm); return; }
+  if (e.target.closest('[data-mcpsave]')){ saveMcpServer(); return; }
+  if (e.target.closest('[data-mcprun]')){
+    closeMcpModal();
+    if (!needLink()) return;
+    act('prompt', { text:'/mcp' }).then(() => toast('Sent /mcp to session')).catch(err => toast(err.message));
+  }
+});
 
 $('#fleetHost').addEventListener('click', e => {
   const b = e.target.closest('[data-fleet]');

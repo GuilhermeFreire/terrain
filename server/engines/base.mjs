@@ -3,6 +3,7 @@
 // so Hub, Server, and the browser UI stay engine-agnostic and sessions can swap engines.
 import fs from 'node:fs';
 import os from 'node:os';
+import path from 'node:path';
 
 export const HOME = os.homedir();
 
@@ -11,6 +12,67 @@ export const alive = pid => {
   try { process.kill(pid, 0); return true; } catch (e) { return e.code === 'EPERM'; }
 };
 export const readJson = p => { try { return JSON.parse(fs.readFileSync(p, 'utf8')); } catch { return null; } };
+export function writeJsonAtomic(p, obj, mode = 0o600) {
+  fs.mkdirSync(path.dirname(p), { recursive: true });
+  const tmp = `${p}.terrain-${process.pid}-${Date.now()}`;
+  fs.writeFileSync(tmp, JSON.stringify(obj, null, 2) + '\n', { mode });
+  fs.renameSync(tmp, p);
+}
+export function normalizeMcpEntry(name, raw, scope, sourcePath, disabledOverride) {
+  if (!raw || typeof raw !== 'object') return null;
+  const url = raw.serverUrl || raw.url || raw.httpUrl || '';
+  const command = raw.command || '';
+  const transport = url ? 'http' : command ? 'stdio' : (raw.type || 'stdio');
+  const disabled = disabledOverride != null ? !!disabledOverride : !!raw.disabled;
+  const headerKeys = raw.headers && typeof raw.headers === 'object' ? Object.keys(raw.headers) : [];
+  const envKeys = raw.env && typeof raw.env === 'object' ? Object.keys(raw.env) : [];
+  return {
+    name,
+    scope,
+    transport,
+    url: url || null,
+    command: command || null,
+    args: Array.isArray(raw.args) ? raw.args.map(String) : [],
+    headerKeys,
+    envKeys,
+    disabled,
+    status: disabled ? 'disabled' : 'connected',
+    sourcePath: tilde(sourcePath),
+  };
+}
+export function validateMcpInput(body) {
+  const name = String(body.name || '').trim();
+  if (!name || !/^[a-zA-Z0-9._-]{1,64}$/.test(name)) {
+    throw new Error('Server name must be 1–64 characters (letters, digits, ., _, -).');
+  }
+  const transport = body.transport === 'stdio' ? 'stdio' : 'http';
+  const scope = body.scope === 'project' ? 'project' : 'global';
+  if (transport === 'http') {
+    const url = String(body.url || '').trim();
+    if (!/^https?:\/\/\S+$/i.test(url)) throw new Error('Enter a valid http:// or https:// MCP server URL.');
+    const headers = {};
+    if (body.headers && typeof body.headers === 'object') {
+      for (const [k, v] of Object.entries(body.headers)) {
+        const kk = String(k).trim(), vv = String(v ?? '').trim();
+        if (kk && vv) headers[kk] = vv;
+      }
+    }
+    return { name, scope, transport, url, headers };
+  }
+  const command = String(body.command || '').trim();
+  if (!command) throw new Error('Command is required for a stdio MCP server.');
+  const args = Array.isArray(body.args)
+    ? body.args.map(String).filter(Boolean)
+    : String(body.args || '').trim() ? String(body.args).trim().split(/\s+/) : [];
+  const env = {};
+  if (body.env && typeof body.env === 'object') {
+    for (const [k, v] of Object.entries(body.env)) {
+      const kk = String(k).trim(), vv = String(v ?? '');
+      if (kk) env[kk] = vv;
+    }
+  }
+  return { name, scope, transport, command, args, env };
+}
 export const slug = cwd => String(cwd || '').replace(/[^a-zA-Z0-9]/g, '-');
 export const hms = ms => new Date(ms).toTimeString().slice(0, 8);
 export const clip = (s, n) => { s = String(s ?? ''); return s.length > n ? s.slice(0, n) + '…' : s; };

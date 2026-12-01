@@ -1,0 +1,1029 @@
+// Live multi-engine sessions for the Terrain console.
+//
+// Engine-agnostic orchestration layer:
+//   - Discovers live sessions across all registered engine adapters (Claude Code, Antigravity, …)
+//   - Maps live CLI processes into Logical Sessions (≤ 1 engine session per engine)
+//   - Supports hot-swapping a logical session between engines while preserving unified history
+//     and injecting cross-engine transcript pointers on the next user prompt
+import fs from 'node:fs';
+import path from 'node:path';
+import net from 'node:net';
+import { EventEmitter } from 'node:events';
+import { execFile, spawn } from 'node:child_process';
+import { fileURLToPath } from 'node:url';
+import crypto from 'node:crypto';
+import http from 'node:http';
+import { StringDecoder } from 'node:string_decoder';
+import { Screen } from './screen.mjs';
+import { repoOf, branchPrs, prInfo, onPrUpdate } from './prs.mjs';
+import { Progress } from './progress.mjs';
+import {
+  HOME, alive, readJson, hms, clip, tilde, newer, KEYS, sleep, publicEngineInfo,
+} from './engines/base.mjs';
+import { getEngine, listEngines, listPublicEngines, resolveEngineId } from './engines/index.mjs';
+import { LogicalStore, buildDigestMarkdown } from './handoff.mjs';
+
+const RUN_DIR = path.join(HOME, '.claude-ui', 'run');
+const CUI = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', 'bin', 'cui');
+const LAUNCH_LOG = path.join(HOME, '.claude-ui', 'launches.log');
+const MAX_READ = 16 << 20;
+
+const MIME = {
+  '.html': 'text/html; charset=utf-8', '.htm': 'text/html; charset=utf-8', '.css': 'text/css; charset=utf-8',
+  '.js': 'text/javascript; charset=utf-8', '.mjs': 'text/javascript; charset=utf-8', '.json': 'application/json',
+  '.csv': 'text/csv; charset=utf-8', '.tsv': 'text/tab-separated-values; charset=utf-8', '.txt': 'text/plain; charset=utf-8',
+  '.md': 'text/plain; charset=utf-8', '.svg': 'image/svg+xml', '.png': 'image/png', '.jpg': 'image/jpeg',
+  '.jpeg': 'image/jpeg', '.gif': 'image/gif', '.webp': 'image/webp', '.ico': 'image/x-icon',
+  '.woff': 'font/woff', '.woff2': 'font/woff2', '.ttf': 'font/ttf', '.wasm': 'application/wasm',
+  '.mp4': 'video/mp4', '.webm': 'video/webm', '.mp3': 'audio/mpeg', '.wav': 'audio/wav',
+  '.pdf': 'application/pdf', '.parquet': 'application/octet-stream', '.geojson': 'application/geo+json',
+};
+
+// --- repo shape for the map: file counts per directory (git), recent hot files for a new session ----
+const repoCache = new Map();
+function repoInfo(cwd) {
+  let r = repoCache.get(cwd);
+  const now = Date.now();
+  if (!r) { r = { counts: null, hot: null, at: 0, hotAt: 0, busy: false }; repoCache.set(cwd, r); }
+  if (!r.busy && now - r.at > 60000) {
+    r.busy = true;
+    execFile('git', ['-C', cwd, 'ls-files', '-z', '--cached', '--others', '--exclude-standard'], { maxBuffer: 256 << 20 }, (err, out) => {
+      r.busy = false; r.at = Date.now();
+      if (err) { r.counts = new Map(); return; }
+      const counts = new Map();
+      for (const f of out.split('\0')) {
+        if (!f) continue;
+        const parts = f.split('/');
+        for (let d = 1; d < parts.length && d <= 4; d++) { const k = parts.slice(0, d).join('/'); counts.set(k, (counts.get(k) || 0) + 1); }
+      }
+      r.counts = counts;
+    });
+  }
+  if (now - r.hotAt > 300000) {
+    r.hotAt = now;
+    execFile('git', ['-C', cwd, 'log', '--since=14.days', '--name-only', '--format='], { maxBuffer: 64 << 20 }, (err, out) => {
+      if (err) return;
+      const c = new Map();
+      for (const f of out.split('\n')) if (f) c.set(f, (c.get(f) || 0) + 1);
+      r.hot = [...c].filter(([f]) => fs.existsSync(path.join(cwd, f))).sort((a, b) => b[1] - a[1]).slice(0, 9).map(([p, n]) => ({ path: p, commits: n, last: '14d' }));
+    });
+  }
+  return r;
+}
+
+function dirTree(counts, keep) {
+  if (!counts || !counts.size) return [];
+  const need = new Set();
+  for (const p of keep) { const parts = p.split('/'); for (let d = 1; d < parts.length && d <= 3; d++) need.add(parts.slice(0, d).join('/')); }
+  const kids = (prefix, depth) => {
+    const out = [];
+    for (const [k, n] of counts) {
+      if (k.split('/').length !== depth) continue;
+      if (prefix && !k.startsWith(prefix + '/')) continue;
+      if (depth > 1 && !need.has(k)) continue;
+      out.push({ path: k, files: n });
+    }
+    out.sort((a, b) => b.files - a.files);
+    const list = depth === 1 ? out.filter((d, i) => i < 9 || need.has(d.path)) : out.slice(0, 4);
+    for (const d of list) { const c = kids(d.path, depth + 1); if (c.length && depth < 3) d.children = c; }
+    return list;
+  };
+  return kids('', 1);
+}
+
+// --- one live engine session bound to a logical session -------------------------------------------
+class Session {
+  constructor(hub, reg, logicalId) {
+    this.hub = hub;
+    this.pid = reg.pid;
+    this.reg = reg;
+    this.engine = getEngine(reg.engine);
+    this.logicalId = logicalId;
+    this.wrapper = null;
+    this.conn = null;
+    this.screen = null;
+    this.dialog = null;
+    this.pending = null;
+    this.status = null;
+    this.notice = null;
+    this.consolePrompts = new Set();
+    this.consoleTexts = new Set();
+    this.carriedEvents = [];
+    this.carriedTouched = new Map();
+    this.carriedTitle = null;
+    this.fileKey = crypto.createHmac('sha256', hub.secret).update('files:' + logicalId).digest('hex').slice(0, 24);
+    this.fileRoots = new Set();
+    this.reset(reg.sessionId);
+  }
+
+  applyCarried(carry) {
+    if (!carry) return;
+    this.carriedEvents = carry.events || [];
+    this.carriedTouched = carry.touched || new Map();
+    if (carry.title && !this.title) this.carriedTitle = carry.title;
+    if (carry.linesAdded) this.linesAdded += carry.linesAdded;
+    if (carry.linesRemoved) this.linesRemoved += carry.linesRemoved;
+    this.rev++;
+  }
+
+  allEvents() {
+    return this.carriedEvents.length ? this.carriedEvents.concat(this.events) : this.events;
+  }
+
+  reset(sessionId) {
+    this.sessionId = sessionId;
+    this.file = null; this.offset = 0; this.partial = '';
+    this.events = []; this.toolIdx = new Map(); this.usageSeen = new Set();
+    this._agyOpenTools = [];
+    this.title = null; this.permissionMode = null; this.model = null; this.branch = null; this.effort = null;
+    this.context = 0; this.todos = []; this.agents = []; this.bg = []; this.touched = new Map();
+    this.linesAdded = 0; this.linesRemoved = 0; this.firstMs = null; this.lastMs = null;
+    this.images = []; this.imgData = new Map();
+    this.prRefs = new Map();
+    this.queue = [];
+    this.progress = new Progress(this);
+    this.changedFrom = 0; this.rev = (this.rev || 0) + 1;
+    if (sessionId) {
+      this.hub.logicals.updateEngineRef(this.logicalId, this.engine.id, { sessionId });
+    }
+  }
+
+  setSessionId(id) {
+    if (!id || id === this.sessionId) return;
+    this.reset(id);
+    if (this.reg) { this.reg.sessionId = id; this.reg.provisional = false; }
+    this.hub.logicals.updateEngineRef(this.logicalId, this.engine.id, { sessionId: id, transcriptPath: this.file });
+  }
+
+  get cwd() { return this.reg.cwd; }
+  rel(p) { return p && this.cwd && p.startsWith(this.cwd + '/') ? p.slice(this.cwd.length + 1) : p; }
+
+  locate() {
+    const f = this.engine.locateTranscript(this);
+    if (f) this.hub.logicals.updateEngineRef(this.logicalId, this.engine.id, { sessionId: this.sessionId, transcriptPath: f });
+    return f;
+  }
+
+  poll() {
+    const f = this.locate();
+    if (!f) return false;
+    let size;
+    try { size = fs.statSync(f).size; } catch { return false; }
+    if (size < this.offset) { const id = this.sessionId; this.reset(id); this.file = f; }
+    if (size === this.offset) return false;
+    const len = Math.min(size - this.offset, MAX_READ);
+    const buf = Buffer.alloc(len);
+    const fd = fs.openSync(f, 'r');
+    try { fs.readSync(fd, buf, 0, len, this.offset); } finally { fs.closeSync(fd); }
+    this.offset += len;
+    const text = this.partial + buf.toString('utf8');
+    const parts = text.split('\n');
+    this.partial = parts.pop();
+    for (const line of parts) {
+      if (!line) continue;
+      let o;
+      try { o = JSON.parse(line); } catch { continue; }
+      try { this.engine.ingestRecord(this, o); } catch (e) { console.error(`[cui:${this.engine.id}] could not read a transcript record:`, e.message); }
+    }
+    return true;
+  }
+
+  addImage(key, im, meta) {
+    let buf;
+    try { buf = Buffer.from(im.data, 'base64'); } catch { return key; }
+    this.imgData.set(key, { mime: im.mime || 'image/png', buf });
+    this.images.push(Object.assign({ key, w: im.w || null, h: im.h || null, bytes: buf.length }, meta));
+    if (this.imgData.size > 40) this.imgData.delete(this.imgData.keys().next().value);
+    return key;
+  }
+
+  notePrs(text) {
+    if (!text || text.length > 2e6) return;
+    for (const m of String(text).matchAll(/github\.com\/([\w.-]+\/[\w.-]+)\/pull\/(\d+)/g)) this.prRefs.set(m[1] + '#' + m[2], this.events.length);
+  }
+  notePrCommand(cmd) {
+    const repo = (cmd.match(/(?:-R|--repo)[ =]([\w.-]+\/[\w.-]+)/) || [])[1];
+    for (const m of cmd.matchAll(/\bgh\s+pr\s+(?:view|checks|create|merge|edit|comment|review|diff|ready|close|reopen)\s+(\d+)\b/g)) this.prRefs.set((repo || '@') + '#' + m[1], this.events.length);
+    this.notePrs(cmd);
+  }
+  prView() {
+    const repo = repoOf(this.cwd);
+    const own = branchPrs(repo, this.branch);
+    const mentioned = [...this.prRefs].sort((a, b) => b[1] - a[1]).map(([r]) => r.startsWith('@#') ? (repo ? repo + r.slice(1) : null) : r).filter(Boolean).slice(0, 8);
+    const week = Date.now() - 7 * 864e5;
+    const rows = [...new Set([...own, ...mentioned])].map(ref => Object.assign({ source: own.includes(ref) ? 'branch' : 'mentioned', home: repo }, prInfo(ref)))
+      .filter(r => r.source !== 'branch' || r.loading || r.error || r.state === 'OPEN' || Date.parse(r.updatedAt) > week);
+    const rank = r => r.source === 'branch' ? 0 : r.state === 'OPEN' || r.loading ? 1 : 2;
+    return rows.sort((a, b) => rank(a) - rank(b)).slice(0, 5);
+  }
+
+  push(ev) { ev.rev = 1; ev.at = ev.at || this.lastMs || Date.now(); this.events.push(ev); this.mark(this.events.length - 1); return ev; }
+  mark(i) { this.changedFrom = Math.min(this.changedFrom, i); this.rev++; }
+  touch(p, kind, by = 'main') {
+    if (!p) return;
+    const r = this.rel(p);
+    if (!r || r.startsWith('/') || r.startsWith('~')) return;
+    const t = this.touched.get(r) || { path: r, events: [], by, last: 0 };
+    if (by !== 'main') t.by = by;
+    t.events.push(kind); t.last = this.events.length;
+    this.touched.set(r, t);
+  }
+
+  unqueue(text) {
+    const k = this.queue.findIndex(q => q.text.trim() === String(text).trim());
+    if (k >= 0) { this.queue.splice(k, 1); this.rev++; }
+  }
+
+  onHook(h) {
+    const ctx = {
+      takeInjection: prompt => this.hub.takeInjection(this.pid, prompt),
+      consumePointer: () => this.hub.logicals.consumePointer(this.logicalId, this.engine.id),
+    };
+    const reply = this.engine.onHook(this, h, ctx);
+    if (this.file) this.hub.logicals.updateEngineRef(this.logicalId, this.engine.id, { sessionId: this.sessionId, transcriptPath: this.file });
+    return reply;
+  }
+
+  clearPending() { if (this.pending) { this.pending = null; this.rev++; } }
+
+  onStatus(j) {
+    const viewers = this.hub.viewers(this.logicalId, this.pid);
+    const line = this.engine.onStatus(this, j, viewers, this.hub.port);
+    if (this.sessionId || this.file || this.title) {
+      this.hub.logicals.updateEngineRef(this.logicalId, this.engine.id, {
+        sessionId: this.sessionId, transcriptPath: this.file, title: this.title || undefined,
+      });
+    }
+    return line;
+  }
+
+  attach(w) {
+    if (this.wrapper && this.wrapper.socket === w.socket && this.conn) return;
+    this.wrapper = w;
+    this.screen = new Screen(40, 120, this.engine.id);
+    const dec = new StringDecoder('utf8');
+    const conn = net.createConnection(w.socket);
+    this.conn = conn;
+    let buf = '';
+    conn.on('connect', () => conn.write('{"subscribe":true}\n'));
+    conn.on('data', d => {
+      buf += d.toString('utf8');
+      const parts = buf.split('\n');
+      buf = parts.pop();
+      for (const p of parts) {
+        if (!p) continue;
+        let m; try { m = JSON.parse(p); } catch { continue; }
+        if (m.size) this.screen.resize(m.size[0], m.size[1]);
+        if (m.out) { this.screen.write(dec.write(Buffer.from(m.out, 'base64'))); this.screenDirty(); }
+      }
+    });
+    const drop = () => { if (this.conn === conn) { this.conn = null; this.wrapper = null; this.dialog = null; this.rev++; this.hub.changed(this); } };
+    conn.on('error', drop);
+    conn.on('close', drop);
+    this.rev++;
+  }
+
+  screenDirty() {
+    if (this.dlgT) return;
+    this.dlgT = setTimeout(() => {
+      this.dlgT = null;
+      const d = this.screen.dialog();
+      const was = JSON.stringify(this.dialog);
+      const md = this.screen.mode();
+      if (md && md !== this.permissionMode) { this.permissionMode = md; this.rev++; this.hub.changed(this); }
+      const sp = this.screen.spinner();
+      const spKey = sp ? sp.verb + (sp.thinking ? '+' : '') + (sp.tool ? '!' : '') : '';
+      if (spKey !== (this.spinKey || '')) {
+        this.spinKey = spKey;
+        this.spin = sp ? { verb: sp.verb, thinking: !!sp.thinking, tool: !!sp.tool, since: this.spin ? this.spin.since : Date.now() - sp.seconds * 1000 } : null;
+        this.rev++; this.hub.changed(this);
+      }
+      this.dialog = d;
+      if (this.pending) {
+        if (d) { this.pending.seen = true; this.pending.goneAt = null; }
+        else if (this.pending.seen) {
+          this.pending.goneAt = this.pending.goneAt || Date.now();
+          if (Date.now() - this.pending.goneAt > 800) this.clearPending();
+          else setTimeout(() => this.screenDirty(), 900);
+        }
+      }
+      if (JSON.stringify(d) !== was) { this.rev++; this.hub.changed(this); }
+    }, 120);
+  }
+
+  write(data) {
+    if (!this.conn) throw new Error(`This session was not started with ${this.engine.cliHint}, so the console can only watch it.`);
+    this.conn.write(JSON.stringify({ write: data }) + '\n');
+  }
+
+  async prompt(text) {
+    text = String(text || '').replace(/\x1b/g, '').replace(/\r\n?/g, '\n');
+    const trimmed = text.trim();
+    if (!trimmed) return;
+    this.hub.noteInjection(this.pid, text);
+    this.consoleTexts.add(trimmed);
+    // Engines that don't emit native queue-operation records in their transcript (e.g. Antigravity)
+    // still queue messages in memory while busy; surface them immediately in the console's queued tray.
+    const busy = this.reg.status === 'busy' || !!(this.engineSpin || this.spin);
+    if (!this.engine.capabilities.nativeQueue && busy && !trimmed.startsWith('/')) {
+      this.queue.push({ text, at: Date.now(), hidden: false, origin: 'console' });
+      this.rev++;
+      this.hub.changed(this);
+    }
+    this.write('\x1b[200~' + text + '\x1b[201~');
+    await sleep(150);
+    this.write('\r');
+  }
+
+  key(name) {
+    if (/^[1-9]$/.test(name)) return this.write(name);
+    if (!KEYS[name]) throw new Error('unknown key ' + name);
+    this.write(KEYS[name]);
+  }
+
+  async answer({ choice, text }) {
+    const p = this.pending;
+    if (p && p.kind === 'question' && choice === 'other') {
+      const opts = (this.dialog && this.dialog.options) || [];
+      const other = opts.find(o => /^type something/i.test(o.label));
+      const n = other ? other.n : (((p.input.questions || [])[0] || {}).options || []).length + 1;
+      this.write(String(n));
+      await sleep(250);
+      this.write(String(text || '').replace(/\x1b/g, ''));
+      await sleep(120);
+      this.write('\r');
+    } else if (this.dialog && !this.dialog.numbered && /^\d+$/.test(String(choice))) {
+      await this.menu(+choice);
+      if (text && p && p.kind === 'permission') { await sleep(700); await this.prompt(text); }
+    } else {
+      this.write(String(choice));
+      if (text && p && p.kind === 'permission') { await sleep(700); await this.prompt(text); }
+    }
+    if (p) { p.answered = Date.now(); this.rev++; }
+  }
+
+  page(target) {
+    const t = String(target || '').trim();
+    if (/^https?:\/\//i.test(t)) {
+      let u;
+      try { u = new URL(t); } catch { throw new Error('Not a valid link: ' + t); }
+      if (/^(127\.0\.0\.1|localhost|\[::1\])$/.test(u.hostname) && +(u.port || 80) === this.hub.port) throw new Error('That link points at the console itself.');
+      return { kind: 'url', url: u.href };
+    }
+    let p = t.replace(/^file:\/\//, '').replace(/[?#].*$/, '');
+    try { p = decodeURIComponent(p); } catch {}
+    p = p.replace(/^~(?=\/)/, HOME);
+    if (!path.isAbsolute(p)) p = path.resolve(this.cwd || HOME, p);
+    if (!/\.(html?|svg)$/i.test(p)) throw new Error('Only .html pages open in a pane.');
+    let st;
+    try { st = fs.statSync(p); } catch { throw new Error('No such file: ' + tilde(p)); }
+    if (!st.isFile()) throw new Error('Not a file: ' + tilde(p));
+    const dir = path.dirname(p);
+    this.fileRoots.add(dir === HOME || dir === '/' ? p : dir);
+    return { kind: 'file', url: `${this.hub.filesBase || ''}/files/${this.fileKey}${p.split('/').map(encodeURIComponent).join('/')}`, path: tilde(p), abs: p };
+  }
+
+  // Read a local text/markdown file referenced by a link in a message (e.g. file:///path/to/doc.md#L285-L371)
+  readFile(target) {
+    let raw = String(target || '').trim();
+    if (!raw) throw new Error('No file specified.');
+    if (/^https?:\/\//i.test(raw)) throw new Error('Web links open in the browser, not a file pane.');
+
+    // Extract optional line range from #L285-L371, #L285-371, #L285, or :285-371, :285
+    let lineStart = null, lineEnd = null;
+    const hashM = raw.match(/#L?(\d+)(?:-L?(\d+))?$/i);
+    if (hashM) {
+      lineStart = +hashM[1];
+      lineEnd = hashM[2] ? +hashM[2] : lineStart;
+      raw = raw.slice(0, hashM.index);
+    } else {
+      raw = raw.replace(/[?#].*$/, '');
+      const colM = raw.match(/:(\d+)(?:-(\d+))?$/);
+      if (colM) {
+        lineStart = +colM[1];
+        lineEnd = colM[2] ? +colM[2] : lineStart;
+        raw = raw.slice(0, colM.index);
+      }
+    }
+    if (lineStart != null && lineEnd != null && lineEnd < lineStart) [lineStart, lineEnd] = [lineEnd, lineStart];
+
+    let p = raw.replace(/^file:\/\//i, '');
+    try { p = decodeURIComponent(p); } catch {}
+    p = p.replace(/^~(?=\/|$)/, HOME);
+    if (!path.isAbsolute(p)) p = path.resolve(this.cwd || HOME, p);
+    p = path.normalize(p);
+
+    // Guard against obvious secret/credential files
+    const segs = p.split(path.sep);
+    const base = path.basename(p).toLowerCase();
+    if (segs.some(seg => seg === '.ssh' || seg === '.aws' || seg === '.gnupg')
+      || /^\.env(\.|$)/.test(base) || base === '.netrc' || base === '.npmrc'
+      || /^(id_rsa|id_ed25519|id_ecdsa)(\.pub)?$/.test(base) || /\.(pem|key|p12|pfx)$/.test(base)
+      || p === path.join(HOME, '.claude-ui', 'token')) {
+      throw new Error('Blocked for security: ' + tilde(p));
+    }
+
+    let st;
+    try { st = fs.statSync(p); } catch { throw new Error('No such file: ' + tilde(p)); }
+    if (!st.isFile()) throw new Error('Not a file: ' + tilde(p));
+
+    const MAX_BYTES = 512 * 1024;
+    const readLen = Math.min(st.size, MAX_BYTES);
+    const buf = Buffer.alloc(readLen);
+    const fd = fs.openSync(p, 'r');
+    try { fs.readSync(fd, buf, 0, readLen, 0); } finally { fs.closeSync(fd); }
+
+    // Reject binary files (null byte in prefix)
+    const sample = buf.subarray(0, Math.min(buf.length, 8192));
+    if (sample.includes(0)) throw new Error('Binary file cannot be previewed as text: ' + path.basename(p));
+
+    const content = buf.toString('utf8');
+    const ext = path.extname(p).toLowerCase();
+    const isMarkdown = ext === '.md' || ext === '.mdx' || ext === '.markdown';
+    const lineCount = content ? content.split('\n').length : 0;
+    return {
+      path: tilde(p),
+      abs: p,
+      name: path.basename(p),
+      ext,
+      isMarkdown,
+      lineCount,
+      lineStart,
+      lineEnd,
+      content,
+      truncated: st.size > MAX_BYTES,
+    };
+  }
+
+  async end() {
+    let how = 'signal';
+    if (this.conn) {
+      this.write('\x1b');
+      await sleep(350);
+      this.write('\x03');
+      await sleep(250);
+      this.write('\x1b[200~/exit\x1b[201~');
+      await sleep(150);
+      this.write('\r');
+      for (let i = 0; i < 25 && alive(this.pid); i++) await sleep(160);
+      if (!alive(this.pid)) how = 'exit';
+    }
+    if (alive(this.pid)) {
+      try { process.kill(this.pid, 'SIGTERM'); } catch (e) { throw new Error('Could not stop it: ' + e.message); }
+      for (let i = 0; i < 20 && alive(this.pid); i++) await sleep(150);
+      if (alive(this.pid)) throw new Error('It is still running (pid ' + this.pid + ').');
+    }
+    this.hub.scan();
+    return { how };
+  }
+
+  async menu(n) {
+    const d = this.dialog;
+    if (!d) throw new Error('That menu has closed.');
+    const k = d.options.findIndex(o => o.n === +n);
+    if (k < 0) throw new Error('That option is gone.');
+    if (d.numbered) return this.write(String(n));
+    const cur = Math.max(0, d.options.findIndex(o => o.selected));
+    for (let i = 0; i < Math.abs(k - cur); i++) { this.write(k > cur ? KEYS.down : KEYS.up); await sleep(60); }
+    await sleep(100);
+    this.write('\r');
+  }
+
+  mergedTouched() {
+    if (!this.carriedTouched.size) return this.touched;
+    const m = new Map();
+    for (const [k, v] of this.carriedTouched) m.set(k, { path: v.path, events: v.events.slice(), by: v.by, last: v.last });
+    for (const [k, v] of this.touched) {
+      const cur = m.get(k);
+      if (cur) { cur.events = cur.events.concat(v.events); cur.last = this.carriedEvents.length + v.last; }
+      else m.set(k, { path: v.path, events: v.events.slice(), by: v.by, last: this.carriedEvents.length + v.last });
+    }
+    return m;
+  }
+
+  engineSessionsMeta() {
+    const rec = this.hub.logicals.get(this.logicalId);
+    const refs = (rec && rec.engines) || {};
+    return listEngines().map(eng => {
+      const ref = refs[eng.id];
+      return {
+        id: eng.id,
+        label: eng.label,
+        shortLabel: eng.shortLabel,
+        accent: eng.theme.accent,
+        active: eng.id === this.engine.id,
+        sessionId: (ref && ref.sessionId) || (eng.id === this.engine.id ? this.sessionId : null),
+        hasSession: !!(ref && ref.sessionId) || (eng.id === this.engine.id && !!this.sessionId),
+      };
+    });
+  }
+
+  view() {
+    const reg = this.reg, st = this.status || {};
+    const cw = st.context_window || {};
+    const used = cw.total_input_tokens != null ? cw.total_input_tokens + (cw.total_output_tokens || 0) : this.context;
+    const win = cw.context_window_size || (/\[1m\]/.test(this.model || '') || used > 200000 ? 1000000 : 200000);
+    const repo = repoInfo(this.cwd);
+    const recent = [...this.mergedTouched().values()].sort((a, b) => b.last - a.last).slice(0, 14);
+    const touched = recent.map(t => ({ path: t.path, events: t.events.slice(-6), by: t.by }));
+    const rl = st.rate_limits || {};
+    const limit = (x, label) => x && x.used_percentage != null ? {
+      label,
+      usedPct: Math.round(x.used_percentage),
+      resetsInSeconds: x.resets_at ? Math.max(0, Math.round((new Date(typeof x.resets_at === 'number' && x.resets_at < 1e12 ? x.resets_at * 1000 : x.resets_at) - Date.now()) / 1000)) : null,
+    } : null;
+    const now = Date.now();
+    const p = this.pending && !this.pending.answered ? this.pending : null;
+    const dlg = this.dialog;
+    const remote = this.engine.remoteInfo(reg);
+    const latestInstalled = this.engine.latestVersion();
+    const evs = this.allEvents();
+    const logical = this.hub.logicals.get(this.logicalId);
+    const startedAtMs = (logical && logical.startedAt) || reg.startedAt || this.firstMs || now;
+    return {
+      meta: {
+        logicalId: this.logicalId,
+        sessionId: this.sessionId, pid: this.pid,
+        engine: publicEngineInfo(this.engine),
+        engineSessions: this.engineSessionsMeta(),
+        engines: listPublicEngines(),
+        title: this.title || this.carriedTitle || reg.name || 'New session', name: reg.name,
+        cwd: tilde(this.cwd), branch: this.branch || '—',
+        model: this.engine.prettyModel(this.model), modelId: this.model, effort: this.effort || '',
+        permissionMode: this.permissionMode || 'default', permissionModes: this.engine.modes,
+        version: reg.version, latestVersion: latestInstalled, status: reg.status || 'idle', wrapped: !!this.conn,
+        startedAt: new Date(startedAtMs).toISOString(), now: new Date(now).toISOString(),
+        wallSeconds: Math.round((now - startedAtMs) / 1000),
+        apiSeconds: st.cost && st.cost.total_api_duration_ms != null ? Math.round(st.cost.total_api_duration_ms / 1000) : null,
+        costUsd: st.cost && st.cost.total_cost_usd != null ? st.cost.total_cost_usd : null,
+        linesAdded: st.cost && st.cost.total_lines_added != null ? st.cost.total_lines_added : this.linesAdded,
+        linesRemoved: st.cost && st.cost.total_lines_removed != null ? st.cost.total_lines_removed : this.linesRemoved,
+        remote: remote.remote, remoteUrl: remote.remoteUrl, detached: !!(this.wrapper && this.wrapper.detached),
+        surface: 'console', notice: this.notice && now - this.notice.at < 15000 ? this.notice : null,
+      },
+      context: { used, window: win, autocompactAt: 0.9, breakdown: [{ label: 'Conversation', tokens: used }] },
+      rateLimits: { session: limit(rl.five_hour || rl.session, '5-hour window'), weekly: limit(rl.seven_day || rl.weekly, 'Weekly') },
+      todos: this.todos,
+      subagents: this.agents.map(a => Object.assign({}, a, { seconds: a.status === 'running' && a.startMs ? Math.round((now - a.startMs) / 1000) : a.seconds })),
+      backgroundTasks: this.bg.slice(-8).map(b => Object.assign({}, b, { seconds: b.startMs ? Math.round(((b.status === 'running' || b.status === 'watching' ? now : b.endMs || b.startMs)) - b.startMs) / 1000 : 0 })),
+      mcpServers: [],
+      repo: {
+        name: path.basename(this.cwd || ''),
+        dirs: dirTree(repo.counts, touched.map(t => t.path).concat((repo.hot || []).map(h => h.path))),
+        touched,
+        survey: touched.length ? null : { window: '14 days', hot: repo.hot || [], trails: [] },
+      },
+      checkpoints: evs.filter(e => e.kind === 'user' && !e.slash).slice(-12).map(e => ({ ts: e.ts, at: e.at, label: clip(e.text.replace(/\s+/g, ' '), 60) })),
+      permissionRequest: p && p.kind === 'permission' ? (() => {
+        const box = this.screen ? this.screen.confirmBox() : null;
+        let tool = p.tool, toolKind = p.toolKind || this.engine.toolKind(p.tool), inp = p.input || {};
+        if (tool === 'tool_confirmation' || !Object.keys(inp).length) {
+          for (let i = this.events.length - 1; i >= Math.max(0, this.events.length - 20); i--) {
+            const e = this.events[i];
+            if (e.kind === 'user') break;
+            if (e.kind === 'tool' && e.status === 'running') {
+              tool = e.name; toolKind = e.toolKind || this.engine.toolKind(e.name); inp = e.input || {}; break;
+            }
+          }
+        }
+        const cmd = inp.command || inp.CommandLine || inp.file_path || inp.Path || inp.TargetFile || inp.url || inp.pattern || inp.query
+          || (box && box.command) || (dlg && dlg.title) || (box && box.title) || '';
+        const dlgOpts = (dlg && dlg.options || []).map(o => ({ key: String(o.n), label: o.label, selected: o.selected }));
+        const boxOpts = (box && box.options || []).map(o => ({ key: String(o.key || o.n), label: o.label, selected: o.selected }));
+        const options = dlgOpts.length ? dlgOpts : boxOpts.length ? boxOpts : (p.defaultOptions || []);
+        const screenText = (dlg && dlg.text) || (box && box.text) || '';
+        const bypassSandbox = !!(inp.BypassSandbox || /outside.*sandbox|bypass.*sandbox/i.test(screenText));
+        return {
+          id: p.id, tool, toolKind, mode: p.mode, input: inp,
+          command: cmd,
+          description: inp.description || inp.toolSummary || '',
+          title: (dlg && dlg.title) || (box && box.title) || '',
+          text: screenText,
+          bypassSandbox,
+          options,
+          suggestions: p.suggestions,
+        };
+      })() : null,
+      question: p && p.kind === 'question' ? Object.assign({ id: p.id }, ((p.input.questions || [])[0]) || {}, { count: (p.input.questions || []).length, options: (((p.input.questions || [])[0] || {}).options || []) }) : null,
+      menu: !p && dlg ? { id: JSON.stringify([dlg.title, dlg.options.map(o => o.label)]), title: dlg.title, text: dlg.text, numbered: dlg.numbered, options: dlg.options } : null,
+      queued: this.queue.filter(q => !q.hidden).map(q => ({ text: clip(q.text, 4000), at: q.at, ts: hms(q.at), origin: q.origin })),
+      spinner: this.engineSpin !== undefined
+        ? (this.engineSpin ? (this.spin ? Object.assign({}, this.spin, { since: this.engineSpin.since }) : this.engineSpin) : null)
+        : (this.spin || null),
+      images: this.images.filter(im => this.imgData.has(im.key)).slice(-16),
+      progress: this.progress.view(),
+      prs: this.prView(),
+      update: latestInstalled && reg.version && newer(latestInstalled, reg.version) ? { current: reg.version, latest: latestInstalled } : null,
+      figures: {},
+    };
+  }
+
+  peekTitle() {
+    if (this.title || (this.peekAt && Date.now() - this.peekAt < 30000)) return;
+    this.peekAt = Date.now();
+    const p = this.engine.peekTitle(this);
+    if (p) this.peeked = p;
+  }
+
+  summaryRow() {
+    this.peekTitle();
+    const st = this.status || {};
+    const remote = this.engine.remoteInfo(this.reg);
+    const logical = this.hub.logicals.get(this.logicalId);
+    const engineIds = Object.keys((logical && logical.engines) || { [this.engine.id]: true });
+    return {
+      id: this.logicalId,
+      logicalId: this.logicalId,
+      pid: this.pid,
+      sessionId: this.sessionId,
+      engine: this.engine.id,
+      engineLabel: this.engine.label,
+      engineShort: this.engine.shortLabel,
+      engineAccent: this.engine.theme.accent,
+      engineSessions: engineIds,
+      title: this.title || this.peeked || this.carriedTitle || this.reg.name || 'New session',
+      repo: path.basename(this.cwd || ''),
+      status: this.pending && !this.pending.answered ? 'awaiting_permission' : this.reg.provisional ? (this.dialog ? 'awaiting_permission' : 'starting') : (this.reg.status === 'busy' ? 'running' : 'idle'),
+      wrapped: !!this.conn,
+      lastMs: this.lastMs || this.reg.updatedAt || 0,
+      startedAt: (logical && logical.startedAt) || this.reg.startedAt || 0,
+      wrapperPid: this.wrapper ? this.wrapper.wrapperPid : null,
+      detached: !!(this.wrapper && this.wrapper.detached),
+      remote: remote.remote,
+      costUsd: st.cost ? st.cost.total_cost_usd : null,
+      contextPct: st.context_window && st.context_window.used_percentage != null ? Math.round(st.context_window.used_percentage) : null,
+    };
+  }
+}
+
+// --- all sessions ---------------------------------------------------------------------------------
+export class Hub extends EventEmitter {
+  constructor(port, secret) {
+    super();
+    this.port = port;
+    this.secret = secret;
+    this.logicals = new LogicalStore();
+    this.sessions = new Map();       // pid -> Session
+    this.byLogical = new Map();      // logicalId -> active Session
+    this.carriedByLogical = new Map(); // logicalId -> carried snapshot across an active swap
+    this.parkingPids = new Set();    // old PIDs being gracefully stopped during a swap
+    this.injections = [];
+    this.seq = 0;
+    this.timers = new Map();
+    for (const eng of listEngines()) eng.scanVersions();
+    onPrUpdate(() => { for (const s of this.sessions.values()) if (this.viewers(s.logicalId, s.pid)) this.changed(s); });
+    this.scan();
+    setInterval(() => this.scan(), 1000);
+    setInterval(() => this.pollAll(), 250);
+    setInterval(() => { for (const eng of listEngines()) eng.scanVersions(); }, 60000);
+  }
+
+  _registerSession(reg, wrapperPid, explicitLogicalId) {
+    const engId = resolveEngineId(reg.engine) || 'claude';
+    reg.engine = engId;
+    const logical = this.logicals.ensureFor(engId, {
+      logicalId: explicitLogicalId || null,
+      sessionId: reg.sessionId,
+      cwd: reg.cwd,
+      startedAt: reg.startedAt,
+      title: reg.name,
+      wrapperPid,
+    });
+    const s = new Session(this, reg, logical.id);
+    const carry = this.carriedByLogical.get(logical.id);
+    if (carry) {
+      s.applyCarried(carry);
+      this.carriedByLogical.delete(logical.id);
+    }
+    this.sessions.set(reg.pid, s);
+    this.byLogical.set(logical.id, s);
+    return s;
+  }
+
+  scan() {
+    const seen = new Set();
+
+    // 1) Read wrapper files first so we know engine + wrapperPid for wrapped sessions
+    const wrappersByChild = new Map();
+    let runs = [];
+    try { runs = fs.readdirSync(RUN_DIR).filter(f => /^\d+\.json$/.test(f)); } catch {}
+    for (const f of runs) {
+      const w = readJson(path.join(RUN_DIR, f));
+      if (!w) continue;
+      if (!alive(w.wrapperPid)) {
+        for (const ext of ['.json', '.sock']) try { fs.unlinkSync(path.join(RUN_DIR, w.wrapperPid + ext)); } catch {}
+        continue;
+      }
+      const cpid = w.childPid || w.claudePid;
+      if (!cpid || !alive(cpid)) continue;
+      w.childPid = cpid;
+      w.engine = resolveEngineId(w.engine) || 'claude';
+      wrappersByChild.set(cpid, w);
+    }
+
+    // 2) Discover live sessions across every registered engine adapter
+    for (const eng of listEngines()) {
+      let regs = [];
+      try { regs = eng.discover(); } catch (e) { console.error(`[cui:${eng.id}] discover failed:`, e.message); }
+      for (const reg of regs) {
+        if (!reg || !reg.pid || !alive(reg.pid)) continue;
+        if (this.parkingPids.has(reg.pid)) continue;
+        seen.add(reg.pid);
+        const w = wrappersByChild.get(reg.pid);
+        let s = this.sessions.get(reg.pid);
+        if (!s) {
+          s = this._registerSession(reg, w && w.wrapperPid, w && w.logicalId);
+          this.changed(s);
+          this.listChanged();
+        } else if (s.reg.provisional) {
+          s.reg = reg;
+          s.reset(reg.sessionId);
+          this.changed(s);
+          this.listChanged();
+        } else {
+          if (reg.sessionId && reg.sessionId !== s.sessionId) { s.reset(reg.sessionId); this.changed(s); }
+          if (reg.status !== s.reg.status || reg.name !== s.reg.name) { s.reg = reg; this.changed(s); this.listChanged(); }
+          s.reg = reg;
+        }
+      }
+    }
+
+    // 3) Attach wrappers (and create provisional sessions before the CLI registers itself)
+    for (const [cpid, w] of wrappersByChild) {
+      if (this.parkingPids.has(cpid)) continue;
+      seen.add(cpid);
+      let s = this.sessions.get(cpid);
+      if (!s) {
+        s = this._registerSession({
+          pid: cpid, engine: w.engine, cwd: w.cwd, startedAt: w.startedAt, provisional: true,
+        }, w.wrapperPid, w.logicalId);
+        this.changed(s);
+        this.listChanged();
+      }
+      if (!s.conn) { s.attach(w); this.changed(s); this.listChanged(); }
+    }
+
+    // 4) Prune exited processes (keep logical record intact on disk)
+    for (const [pid, s] of this.sessions) {
+      if (!seen.has(pid)) {
+        if (s.conn) s.conn.destroy();
+        this.sessions.delete(pid);
+        if (this.byLogical.get(s.logicalId) === s) this.byLogical.delete(s.logicalId);
+        this.parkingPids.delete(pid);
+        this.listChanged();
+      }
+    }
+  }
+
+  pollAll() {
+    for (const s of this.sessions.values()) {
+      if (!this.viewers(s.logicalId, s.pid) && !s.conn) continue;
+      const read = s.poll(), moved = s.progress.poll();
+      if (read || moved) this.changed(s);
+    }
+  }
+
+  viewers(logicalId, pid) {
+    return this.listenerCount('view:' + logicalId) + (pid ? this.listenerCount('view:' + pid) : 0);
+  }
+
+  changed(s) {
+    const key = s.logicalId;
+    if (this.timers.has(key)) return;
+    this.timers.set(key, setTimeout(() => {
+      this.timers.delete(key);
+      this.emit('view:' + s.logicalId, s);
+      this.emit('view:' + s.pid, s);
+    }, 120));
+  }
+
+  listChanged() {
+    if (this.listT) return;
+    this.listT = setTimeout(() => { this.listT = null; this.emit('list'); }, 200);
+  }
+
+  // Newest first, by logical session start time (1 row per logical session)
+  list() {
+    return [...this.byLogical.values()]
+      .sort((a, b) => {
+        const la = this.logicals.get(a.logicalId), lb = this.logicals.get(b.logicalId);
+        const sa = (la && la.startedAt) || a.reg.startedAt || 0;
+        const sb = (lb && lb.startedAt) || b.reg.startedAt || 0;
+        return sb - sa || b.pid - a.pid;
+      })
+      .map(s => s.summaryRow());
+  }
+
+  async launch({ cwd, prompt, mode, engine, resumeId, logicalId }) {
+    const eng = getEngine(engine);
+    const dir = String(cwd || '').trim().replace(/^~(?=$|\/)/, HOME).replace(/\/+$/, '') || HOME;
+    if (!path.isAbsolute(dir)) throw new Error('Give the folder as a full path, like ~/code/project');
+    let st;
+    try { st = fs.statSync(dir); } catch { throw new Error('No such folder: ' + tilde(dir)); }
+    if (!st.isDirectory()) throw new Error('Not a folder: ' + tilde(dir));
+    const args = eng.buildLaunchArgs({ prompt, mode, resumeId });
+    const filters = listEngines().map(e => e.envFilter).filter(Boolean);
+    const env = Object.fromEntries(Object.entries(process.env).filter(([k]) => !filters.some(re => re.test(k))));
+    env.CUI_SIZE = '50x150';
+    if (logicalId) env.CUI_LOGICAL_ID = logicalId;
+    fs.mkdirSync(path.dirname(LAUNCH_LOG), { recursive: true });
+    const log = fs.openSync(LAUNCH_LOG, 'a');
+    fs.writeSync(log, `\n[${new Date().toISOString()}] [${eng.id}] ${tilde(dir)} ${mode || 'default'}${resumeId ? ' resume:' + resumeId : ''}${logicalId ? ' logical:' + logicalId : ''}\n`);
+    const child = spawn(CUI, args, { cwd: dir, env, detached: true, stdio: ['ignore', 'ignore', log] });
+    fs.closeSync(log);
+    child.unref();
+    if (logicalId) this.logicals.setPendingWrapper(logicalId, child.pid);
+    const failed = await new Promise(res => {
+      child.once('error', e => res(e.message));
+      child.once('exit', code => res(`it exited with code ${code}`));
+      setTimeout(() => res(null), 1200);
+    });
+    if (failed) {
+      let tailLog = '';
+      try { tailLog = fs.readFileSync(LAUNCH_LOG, 'utf8').trim().split('\n').slice(-3).join(' · '); } catch {}
+      throw new Error(`${eng.label} didn't start (${failed}). ${tailLog}`);
+    }
+    this.scan();
+    return { wrapperPid: child.pid, engine: eng.id };
+  }
+
+  // Hot-swap a logical session to another engine:
+  // keeps 1 logical session, ≤ 1 engine session per engine, resumes prior session if one exists,
+  // writes sandbox-readable mirrors + compact Markdown digest BEFORE spawning (zero race window),
+  // and arms one-shot hook pointer injection for the user's next prompt.
+  async swap(idOrPid, { targetEngine }) {
+    const s = this.get(idOrPid);
+    if (!s) throw new Error('That session has ended.');
+    const targetId = resolveEngineId(targetEngine);
+    if (!targetId) throw new Error('Unknown engine: ' + targetEngine);
+    if (targetId === s.engine.id) return { logicalId: s.logicalId, engine: targetId, unchanged: true };
+    const target = getEngine(targetId);
+
+    // Ensure the current transcript is fully caught up before building the digest & mirrors
+    s.poll();
+    const fromTranscript = s.locate() || s.file;
+    const fromSessionId = s.sessionId;
+    const allEvs = s.allEvents();
+    const touched = s.mergedTouched();
+    const title = s.title || s.carriedTitle || s.reg.name || null;
+    const now = Date.now();
+    const swapNote = {
+      kind: 'note', key: 'swap-' + now, ts: hms(now), at: now, rev: 1,
+      text: `Swapped engine · ${s.engine.label} → ${target.label}`,
+      swap: { from: s.engine.id, to: target.id },
+    };
+    const carry = {
+      events: allEvs.slice(-300).concat([swapNote]),
+      touched,
+      title,
+      linesAdded: s.linesAdded,
+      linesRemoved: s.linesRemoved,
+    };
+    const digestMd = buildDigestMarkdown({
+      logicalId: s.logicalId,
+      engineLabel: s.engine.label,
+      sessionId: fromSessionId,
+      cwd: s.cwd,
+      branch: s.branch,
+      title,
+      todos: s.todos,
+      touched,
+      events: allEvs,
+    });
+
+    const logical = this.logicals.get(s.logicalId);
+    const existingRef = logical && logical.engines && logical.engines[target.id];
+    const resumeId = existingRef && existingRef.sessionId ? existingRef.sessionId : null;
+
+    // 1) Record swap, write mirrors + digest, and park carry state BEFORE spawning so scan() binds deterministically
+    const backup = this.logicals.recordSwap(s.logicalId, s.engine.id, target.id, {
+      fromSessionId,
+      fromTranscript,
+      digestMd,
+    });
+    this.carriedByLogical.set(s.logicalId, carry);
+
+    // 2) Launch (or resume) the target engine with explicit CUI_LOGICAL_ID; roll back if launch fails
+    let launched;
+    try {
+      launched = await this.launch({
+        cwd: s.cwd,
+        mode: s.permissionMode || 'default',
+        engine: target.id,
+        resumeId,
+        logicalId: s.logicalId,
+      });
+    } catch (e) {
+      this.carriedByLogical.delete(s.logicalId);
+      this.logicals.rollbackSwap(s.logicalId, backup);
+      throw e;
+    }
+
+    // 3) Park the previous engine process cleanly so only 1 live CLI runs for this logical session
+    const oldPid = s.pid;
+    this.parkingPids.add(oldPid);
+    if (this.byLogical.get(s.logicalId) === s) this.byLogical.delete(s.logicalId);
+    this.sessions.delete(oldPid);
+    this.scan();
+
+    // Wait briefly for the new wrapper to register on the logical session so SSE updates immediately
+    for (let i = 0; i < 15 && !this.byLogical.has(s.logicalId); i++) {
+      await sleep(100);
+      this.scan();
+    }
+    const next = this.byLogical.get(s.logicalId);
+    if (next) this.changed(next);
+    this.listChanged();
+
+    // Gracefully stop the old engine process in the background
+    s.end().catch(() => {}).finally(() => { this.parkingPids.delete(oldPid); });
+
+    return {
+      logicalId: s.logicalId,
+      wrapperPid: launched.wrapperPid,
+      pid: next ? next.pid : null,
+      engine: target.id,
+      resuming: !!resumeId,
+    };
+  }
+
+  folders() {
+    const seen = new Map();
+    for (const s of this.sessions.values()) if (s.cwd) seen.set(s.cwd, Math.max(seen.get(s.cwd) || 0, Date.now()));
+    for (const eng of listEngines()) {
+      for (const [p, ms] of eng.folders()) {
+        if (!seen.has(p) || ms > seen.get(p)) seen.set(p, ms);
+      }
+    }
+    return [...seen].sort((a, b) => b[1] - a[1]).slice(0, 40).map(([p]) => tilde(p));
+  }
+
+  get(idOrPid) {
+    if (idOrPid == null || idOrPid === '') return null;
+    const byL = this.byLogical.get(String(idOrPid));
+    if (byL) return byL;
+    const n = +idOrPid;
+    return Number.isFinite(n) ? (this.sessions.get(n) || null) : null;
+  }
+
+  serveFile(key, rel, res, { sandbox = true, head = false } = {}) {
+    const s = [...this.sessions.values()].find(x => x.fileKey === key);
+    const deny = (code, msg) => { res.writeHead(code, { 'Content-Type': 'text/plain' }); res.end(msg); };
+    if (!s) return deny(404, 'That session has ended.');
+    let p;
+    try { p = path.normalize(decodeURIComponent(rel)); } catch { return deny(400, 'bad path'); }
+    if (p.split('/').some(seg => seg.startsWith('.'))) return deny(403, 'hidden files are not served');
+    const roots = [...s.fileRoots];
+    if (s.cwd && s.cwd !== HOME && s.cwd !== '/') roots.push(s.cwd);
+    if (!roots.some(r => p === r || p.startsWith(r + '/'))) return deny(403, 'outside the session folder');
+    let st;
+    try { st = fs.statSync(p); if (st.isDirectory()) { p = path.join(p, 'index.html'); st = fs.statSync(p); } } catch { return deny(404, 'not found'); }
+    res.writeHead(200, Object.assign({
+      'Content-Type': MIME[path.extname(p).toLowerCase()] || 'application/octet-stream',
+      'Content-Length': st.size, 'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff',
+    }, sandbox ? {
+      'Content-Security-Policy': 'sandbox allow-scripts allow-forms allow-popups allow-popups-to-escape-sandbox allow-modals allow-downloads',
+      'Access-Control-Allow-Origin': '*',
+    } : {}));
+    if (head) return res.end();
+    fs.createReadStream(p).pipe(res);
+  }
+
+  probe(url) {
+    let u;
+    try { u = new URL(url); } catch { return Promise.resolve(false); }
+    if (u.protocol !== 'http:' || !/^(127\.0\.0\.1|localhost|\[::1\]|0\.0\.0\.0)$/.test(u.hostname)) return Promise.resolve(null);
+    return new Promise(res => {
+      const req = http.get(u, { timeout: 2000 }, r => { r.resume(); res(true); });
+      req.on('timeout', () => { req.destroy(); res(false); });
+      req.on('error', () => res(false));
+    });
+  }
+
+  bySessionId(id, wrapperPid, engineId) {
+    if (wrapperPid) {
+      for (const s of this.sessions.values()) {
+        if (s.wrapper && String(s.wrapper.wrapperPid) === String(wrapperPid)) return s;
+      }
+    }
+    if (id) {
+      for (const s of this.sessions.values()) {
+        if (s.sessionId === id && (!engineId || s.engine.id === engineId)) return s;
+      }
+      for (const s of this.sessions.values()) if (s.sessionId === id) return s;
+    }
+    return null;
+  }
+
+  noteInjection(pid, text) {
+    this.injections.push({ pid, text: text.trim(), at: Date.now() });
+    this.injections = this.injections.filter(x => Date.now() - x.at < 600000);
+  }
+
+  takeInjection(pid, prompt) {
+    const k = this.injections.findIndex(x => x.pid === pid && x.text === String(prompt || '').trim());
+    if (k < 0) return false;
+    this.injections.splice(k, 1);
+    return true;
+  }
+}

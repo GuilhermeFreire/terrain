@@ -1,0 +1,38 @@
+#!/bin/sh
+# Forwards a CLI hook event (or, with `status`, a status-line update) as JSON on stdin to the local
+# Terrain console and prints its reply. Never blocks or fails a session: always exits 0.
+# Usage:
+#   cui-hook                 (default: Claude hook -> POST /hook)
+#   cui-hook status          (status line for active CUI_ENGINE -> POST /status)
+#   cui-hook agy-hook        (Antigravity hook -> POST /hook, guarantees valid JSON `{}` fallback)
+MODE="${1:-hook}"
+ENGINE="${CUI_ENGINE:-}"
+ENDPOINT="$MODE"
+NEED_JSON=0
+
+if [ "$MODE" = "agy-hook" ]; then
+  ENDPOINT="hook"
+  ENGINE="antigravity"
+  NEED_JSON=1
+fi
+
+TOKEN=$(cat "$HOME/.claude-ui/token" 2>/dev/null)
+if [ -z "$TOKEN" ]; then
+  [ "$NEED_JSON" = "1" ] && printf '{}'
+  exit 0
+fi
+
+OUT=$(curl -s -m 2 \
+  -H "X-CUI-Token: $TOKEN" \
+  -H "X-CUI-Wrapper: ${CUI_WRAPPER_PID:-}" \
+  -H "X-CUI-Engine: $ENGINE" \
+  -H "Content-Type: application/json" \
+  --data-binary @- \
+  "http://127.0.0.1:${CUI_PORT:-7878}/${ENDPOINT}" 2>/dev/null)
+
+if [ -n "$OUT" ]; then
+  printf '%s' "$OUT"
+elif [ "$NEED_JSON" = "1" ]; then
+  printf '{}'
+fi
+exit 0

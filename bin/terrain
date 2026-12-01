@@ -1,0 +1,7 @@
+#!/bin/sh
+# Start the Terrain console server: http://127.0.0.1:7878 (CUI_PORT to change it).
+# It runs in Node's watch mode: an edit to anything in server/ restarts it by itself (TERRAIN_WATCH=0 to turn that
+# off). Sessions run in their own processes and reconnect; open pages reconnect on their own.
+DIR="$(dirname "$(realpath "$0")")/.."
+if [ "${TERRAIN_WATCH:-1}" = "0" ]; then exec node "$DIR/server/server.mjs" "$@"; fi
+exec node --watch --watch-path="$DIR/server" --watch-preserve-output "$DIR/server/server.mjs" "$@"

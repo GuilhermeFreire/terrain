@@ -1,0 +1,146 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Fleet Mode · new-problem alert</title>
+<link rel="stylesheet" href="/fonts/fonts.css">
+<style>
+  :root{--bg:#04060c;--cream:#EAE4D6;--dim:#97A0B1;--dim2:#677083;--green:#39FF88;--orange:#FF8A1F;--red:#FF2A2A;
+    --cond:'Barlow Condensed',sans-serif;--mono:'JetBrains Mono',ui-monospace,monospace;--jp:'Hiragino Kaku Gothic ProN','Hiragino Sans',sans-serif}
+  *{box-sizing:border-box}
+  html,body{margin:0;height:100%;background:var(--bg);color:var(--cream);font:13px/1.4 var(--mono);overflow:hidden}
+  header{position:fixed;left:0;right:0;top:0;z-index:10;display:flex;align-items:center;gap:10px;flex-wrap:wrap;padding:12px 18px;background:linear-gradient(#04060cee,#04060c00)}
+  header h1{margin:0 10px 0 0;display:flex;align-items:baseline;gap:10px;font:600 24px/1 var(--jp);color:var(--green);letter-spacing:.1em}
+  header h1 span{font:700 12px/1 var(--cond);letter-spacing:.2em;color:var(--dim)}
+  header button{height:28px;padding:0 10px;border:1px solid rgba(234,228,214,.25);background:rgba(4,6,12,.6);color:var(--cream);font:700 12px/1 var(--cond);letter-spacing:.14em;cursor:pointer}
+  header button:hover{border-color:var(--cream)}
+  header button.on{border-color:var(--orange);color:#fff;background:rgba(255,138,31,.18)}
+  header .fire{border-color:var(--red);color:#fff;background:rgba(255,42,42,.25)}
+  main{position:absolute;inset:0;display:grid;grid-template-columns:1fr 1fr}
+  .half{position:relative;overflow:hidden;border-right:1px solid rgba(234,228,214,.12);cursor:crosshair}
+  .label{position:absolute;left:18px;bottom:16px;z-index:5;max-width:80%;pointer-events:none}
+  .label b{display:block;font:800 italic 30px/1 var(--cond);letter-spacing:.04em;color:var(--orange)}
+  .label span{font:12px/1.4 var(--mono);color:var(--dim)}
+  /* a backdrop like Fleet Mode's: calm, or frustrated (red flood, code wall) */
+  .bd{position:absolute;inset:0;background:radial-gradient(ellipse at 50% 55%,#0b1a14,#04060c 70%);transition:background .4s}
+  body.red .bd{background:radial-gradient(ellipse at 50% 55%,#3a0608,#120204 70%)}
+  .bd pre{position:absolute;inset:0;margin:0;padding:70px 16px;font:11px/1.35 var(--mono);color:rgba(57,255,136,.16);white-space:pre-wrap;word-break:break-all;overflow:hidden}
+  body.red .bd pre{color:rgba(255,90,70,.22)}
+  .bd .grid{position:absolute;inset:0;background-image:linear-gradient(rgba(57,255,136,.05) 1px,transparent 1px),linear-gradient(90deg,rgba(57,255,136,.05) 1px,transparent 1px);background-size:40px 40px}
+  body.red .bd .grid{background-image:linear-gradient(rgba(255,42,42,.08) 1px,transparent 1px),linear-gradient(90deg,rgba(255,42,42,.08) 1px,transparent 1px)}
+  /* A · the GIF: black removed by screen blending (perfect for glow on black), square edges feathered away */
+  .gif{position:absolute;z-index:3;pointer-events:none;mix-blend-mode:screen;
+    -webkit-mask-image:radial-gradient(closest-side,#000 52%,transparent 100%);mask-image:radial-gradient(closest-side,#000 52%,transparent 100%)}
+  body.tint .gif{filter:sepia(1) saturate(6) hue-rotate(-28deg) brightness(1.05)}
+  /* B · the reproduction draws on its own canvas, added light on top of the backdrop */
+  canvas.rep{position:absolute;inset:0;width:100%;height:100%;z-index:3;pointer-events:none;mix-blend-mode:screen}
+</style>
+</head>
+<body>
+<header>
+  <h1>警報 <span>NEW PROBLEM · TWO WAYS</span></h1>
+  <button class="fire" id="fire">⌖ FIRE BOTH</button>
+  <button id="auto" class="on">AUTO EVERY 2.4 S</button>
+  <button id="red">BACKDROP: FRUSTRATED</button>
+  <button id="tint">TINT RED</button>
+  <span style="color:var(--dim2);font:12px var(--mono)">click inside a half to fire it there · esc goes back</span>
+</header>
+<main>
+  <section class="half" id="A"><div class="bd"><div class="grid"></div><pre></pre></div>
+    <div class="label"><b>A · COPY THE GIF</b><span>the original animation, its black keyed out with a screen blend, the square's edges feathered with a radial mask</span></div></section>
+  <section class="half" id="B"><div class="bd"><div class="grid"></div><pre></pre></div><canvas class="rep"></canvas>
+    <div class="label"><b>B · REPRODUCE IT</b><span>drawn live: reticles, rings, flares, sparks, streak smear, the same choppy 25 fps jitter; any colour or size, no crop</span></div></section>
+</main>
+<script>
+// a fake code wall for the backdrop
+const WORDS = ['executor', 'triage', 'Bash git push', 'Read server/hub.mjs', 'needs_human_input', 'grafana:alerts', 'slack:incidents', 'sentry:issues', 'run 25804', 'mission_controller', 'pending_release', 'WAITING ON HUMANS', 'gh pr checks 3690', 'bigquery:feedback'];
+for (const pre of document.querySelectorAll('.bd pre')) pre.textContent = Array.from({ length:900 }, () => WORDS[Math.random() * WORDS.length | 0]).join(' · ');
+
+/* ---------- A · the GIF ---------- */
+const GIF = 'assets/reticle.gif';
+// every burst looks different: turned anywhere on the circle, maybe mirrored either way, drifting a little as it plays
+function fireGif(host, x, y){
+  const s = 300 * (1.1 + Math.random() * .9), img = new Image();
+  img.src = GIF; img.className = 'gif';
+  const rot = Math.random() * 360, spin = (Math.random() < .5 ? -1 : 1) * (6 + Math.random() * 14);
+  const fx = Math.random() < .5 ? -1 : 1, fy = Math.random() < .5 ? -1 : 1;
+  const pose = r => `rotate(${r.toFixed(1)}deg) scale(${fx},${fy})`;
+  Object.assign(img.style, { width:s + 'px', height:s + 'px', left:(x - s / 2) + 'px', top:(y - s / 2) + 'px' });
+  host.appendChild(img);
+  img.animate([{ opacity:0, transform:pose(rot) }, { opacity:1, offset:.06 }, { opacity:1, offset:.78 }, { opacity:0, transform:pose(rot + spin) }], { duration:1400, easing:'linear' }).onfinish = () => img.remove();
+}
+
+/* ---------- B · the reproduction ---------- */
+const PAL = ['#D6FFE9', '#E9DAFF', '#FFF4D6', '#DDF3FF'], PAL_RED = ['#FFD3CF', '#FF9A8E', '#FFE0C6', '#FF6B5E'];
+const R = { cv:document.querySelector('canvas.rep'), bursts:[], last:0, ctx:null };
+function sizeRep(){ const c = R.cv, d = Math.min(1.5, devicePixelRatio || 1); c.width = c.clientWidth * d; c.height = c.clientHeight * d; R.ctx = c.getContext('2d'); R.ctx.setTransform(d, 0, 0, d, 0, 0); }
+sizeRep(); addEventListener('resize', sizeRep);
+const rnd = (a, b) => a + Math.random() * (b - a);
+function fireRep(x, y){
+  const scale = rnd(.9, 1.6), pal = document.body.classList.contains('tint') ? PAL_RED : PAL;
+  const pick = () => pal[Math.random() * pal.length | 0];
+  const parts = [];
+  for (let i = 0, n = 2 + (Math.random() * 3 | 0); i < n; i++) parts.push({ type:'reticle', r:rnd(18, 46) * scale, len:rnd(2.2, 3.6), rot:rnd(-.6, .6), c:pick(), dx:rnd(-90, 90) * scale, dy:rnd(-90, 90) * scale, from:rnd(0, 12) | 0, to:rnd(18, 32) | 0 });
+  for (let i = 0, n = 2 + (Math.random() * 3 | 0); i < n; i++) parts.push({ type:'ring', r:rnd(14, 50) * scale, c:pick(), dx:rnd(-120, 120) * scale, dy:rnd(-120, 120) * scale, from:rnd(0, 20) | 0, to:32 });
+  for (let i = 0, n = 1 + (Math.random() * 2 | 0); i < n; i++) parts.push({ type:'flare', r:rnd(16, 40) * scale, dx:rnd(-80, 80) * scale, dy:rnd(-80, 80) * scale, from:rnd(2, 24) | 0, to:0 }), parts[parts.length - 1].to = parts[parts.length - 1].from + (3 + (Math.random() * 4 | 0));
+  for (let i = 0, n = 6 + (Math.random() * 8 | 0); i < n; i++) parts.push({ type:'spark', c:pick(), dx:rnd(-140, 140) * scale, dy:rnd(-140, 140) * scale, from:rnd(0, 28) | 0, to:32 });
+  R.bursts.push({ x, y, t0:performance.now(), parts });
+}
+function drawReticle(c, x, y, p, a){
+  const L = p.r * p.len;
+  // the horizontal smear: the same reticle, offset sideways, fainter
+  for (const [ox, al] of [[-14, .18], [12, .22], [26, .1], [0, 1]]){
+    c.globalAlpha = a * al;
+    c.save(); c.translate(x + ox, y); c.rotate(p.rot);
+    c.strokeStyle = p.c; c.shadowColor = p.c; c.shadowBlur = ox ? 0 : 14; c.lineWidth = ox ? 2 : 3.2;
+    c.beginPath(); c.arc(0, 0, p.r, 0, Math.PI * 2); c.stroke();
+    c.beginPath(); c.moveTo(-L, 0); c.lineTo(L, 0); c.moveTo(0, -L); c.lineTo(0, L); c.stroke();
+    if (!ox){ c.shadowBlur = 0; c.strokeStyle = '#fff'; c.lineWidth = 1.1; c.beginPath(); c.arc(0, 0, p.r, 0, Math.PI * 2); c.moveTo(-L * .96, 0); c.lineTo(L * .96, 0); c.moveTo(0, -L * .96); c.lineTo(0, L * .96); c.stroke(); }
+    c.restore();
+  }
+}
+function drawRep(now){
+  const c = R.ctx; if (!c) return;
+  c.clearRect(0, 0, R.cv.clientWidth, R.cv.clientHeight);
+  c.globalCompositeOperation = 'lighter';
+  for (let b = R.bursts.length - 1; b >= 0; b--){
+    const B = R.bursts[b], f = Math.floor((now - B.t0) / 40);   // the GIF's own cadence: a new pose every 40 ms
+    if (f > 34){ R.bursts.splice(b, 1); continue; }
+    const fade = f > 26 ? 1 - (f - 26) / 8 : 1;
+    // a stable random jitter per frame, so poses snap like the GIF rather than glide
+    const j = k => Math.sin(f * 12.9898 + k * 78.233) * 43758.5453 % 1;
+    B.parts.forEach((p, k) => {
+      if (f < p.from || f > p.to) return;
+      const jx = j(k) * 26, jy = j(k + 7) * 18, x = B.x + p.dx + jx, y = B.y + p.dy + jy;
+      const a = fade * (.55 + .45 * Math.abs(j(k + 3)));
+      if (p.type === 'reticle'){ p.rot += j(k + 11) * .12; drawReticle(c, x, y, p, a); }
+      else if (p.type === 'ring'){ c.globalAlpha = a * .55; c.strokeStyle = p.c; c.lineWidth = 1.2; c.beginPath(); c.arc(x, y, p.r * (1 + (f - p.from) * .015), 0, Math.PI * 2); c.stroke(); }
+      else if (p.type === 'flare'){ const g = c.createRadialGradient(x, y, 0, x, y, p.r * 1.6); g.addColorStop(0, 'rgba(255,255,255,1)'); g.addColorStop(.35, 'rgba(255,255,255,.85)'); g.addColorStop(1, 'rgba(255,255,255,0)'); c.globalAlpha = fade; c.fillStyle = g; c.fillRect(x - p.r * 3, y - p.r * 1.6, p.r * 6, p.r * 3.2); }
+      else { c.globalAlpha = a; c.fillStyle = p.c; c.fillRect(x, y, j(k + 5) > 0 ? 2 : 9, 2); }
+    });
+  }
+  c.globalAlpha = 1; c.globalCompositeOperation = 'source-over';
+}
+(function loop(now){ if (!document.hidden) drawRep(now); requestAnimationFrame(loop); })(performance.now());
+
+/* ---------- controls ---------- */
+const A = document.getElementById('A'), B = document.getElementById('B');
+function fireBoth(){
+  const fx = () => [rnd(.25, .75), rnd(.25, .7)];
+  const [ax, ay] = fx(), [bx, by] = fx();
+  fireGif(A, ax * A.clientWidth, ay * A.clientHeight);
+  fireRep(bx * B.clientWidth, by * B.clientHeight);
+}
+A.addEventListener('click', e => { const r = A.getBoundingClientRect(); fireGif(A, e.clientX - r.left, e.clientY - r.top); });
+B.addEventListener('click', e => { const r = B.getBoundingClientRect(); fireRep(e.clientX - r.left, e.clientY - r.top); });
+document.getElementById('fire').onclick = fireBoth;
+let auto = setInterval(fireBoth, 2400);
+document.getElementById('auto').onclick = e => { const on = e.currentTarget.classList.toggle('on'); clearInterval(auto); if (on) auto = setInterval(fireBoth, 2400); };
+document.getElementById('red').onclick = e => e.currentTarget.classList.toggle('on', document.body.classList.toggle('red'));
+document.getElementById('tint').onclick = e => e.currentTarget.classList.toggle('on', document.body.classList.toggle('tint'));
+addEventListener('keydown', e => { if (e.key === 'Escape') location.href = '/app/fleet-mode/index.html'; });
+setTimeout(fireBoth, 300);
+</script>
+</body>
+</html>

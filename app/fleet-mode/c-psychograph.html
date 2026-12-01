@@ -1,0 +1,1310 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Fleet Mode · C · Psychograph</title>
+<link rel="stylesheet" href="/fonts/fonts.css">
+<style>
+  html, body { margin: 0; height: 100%; background: #04060c; overflow: hidden; cursor: crosshair; }
+  #c { position: fixed; left: 0; top: 0; width: 100vw; height: 100vh; display: block; }
+  #scan { position: fixed; inset: 0; pointer-events: none;
+          background: repeating-linear-gradient(to bottom, rgba(0,0,0,0) 0, rgba(0,0,0,0) 2px, rgba(0,0,0,0.22) 2px, rgba(0,0,0,0.22) 3px); }
+  /* new-problem alerts: the reticle GIF, black keyed out by a screen blend, the square's edges feathered away */
+  #alerts { position: fixed; inset: 0; pointer-events: none; overflow: hidden; }
+  #alerts img { position: absolute; pointer-events: none; mix-blend-mode: screen;
+    -webkit-mask-image: radial-gradient(closest-side, #000 52%, transparent 100%); mask-image: radial-gradient(closest-side, #000 52%, transparent 100%); }
+  #alerts img.red { filter: sepia(1) saturate(6) hue-rotate(-28deg) brightness(1.05); }
+  #err { position: fixed; left: 4px; bottom: 2px; color: #ff5050; font: 11px "JetBrains Mono", monospace;
+         white-space: pre; pointer-events: none; }
+</style>
+</head>
+<body>
+<canvas id="c"></canvas>
+<div id="alerts"></div>
+<div id="scan"></div>
+<div id="err"></div>
+<script>
+(() => {
+'use strict';
+// PSYCHOGRAPHIC DISPLAY · MENTAL TOXICITY — the Fleet's brain on a NERV medical monitor.
+// One psychographic tangle per running agent, one mental-toxicity bar per task waiting on a human.
+const TOKEN = '__CUI_TOKEN__';
+const DEMO = new URLSearchParams(location.search).has('demo');
+// ?embed: running inside the console's Fleet Mode takeover, which closes it, instead of under the chooser
+const EMBED = new URLSearchParams(location.search).has('embed');
+const leave = () => { if (EMBED) parent.postMessage({ cui: 'fleet-mode-exit' }, location.origin); else location.href = '/app/fleet-mode/index.html' + (override != null ? '#dial=' + override : ''); };
+const cv = document.getElementById('c');
+const ctx = cv.getContext('2d', { alpha: false });
+const errBox = document.getElementById('err');
+const showErr = m => { errBox.textContent = String(m && m.stack || m).slice(0, 400); };
+window.addEventListener('error', e => showErr(e.error || e.message));
+window.addEventListener('unhandledrejection', e => showErr(e.reason));
+
+// ---------------------------------------------------------------- palette, helpers
+const P = {
+  orange: [255, 138, 31], amber: [255, 196, 70], red: [255, 42, 42], dred: [120, 8, 12], green: [57, 255, 136],
+  cyan: [53, 208, 255], bg: [4, 6, 12], teal: [38, 226, 186], blue: [44, 96, 255], violet: [128, 70, 240],
+  white: [236, 240, 246], gray: [118, 126, 140], ink: [10, 6, 4],
+};
+const lerp = (a, b, t) => a + (b - a) * t;
+const clamp = (x, a = 0, b = 1) => x < a ? a : x > b ? b : x;
+const smooth = (x, a, b) => { const t = clamp((x - a) / (b - a)); return t * t * (3 - 2 * t); };
+const mix = (a, b, t) => [lerp(a[0], b[0], t), lerp(a[1], b[1], t), lerp(a[2], b[2], t)];
+const rgba = (c, a = 1) => `rgba(${c[0] | 0},${c[1] | 0},${c[2] | 0},${a})`;
+const rnd = Math.random, ri = n => Math.floor(rnd() * n), pick = a => a[ri(a.length)];
+const pad = (n, w) => String(Math.floor(n)).padStart(w, '0');
+const F_BAR = '"Barlow Condensed", "Hiragino Kaku Gothic ProN", sans-serif';
+const F_JP = '"Hiragino Kaku Gothic ProN", "Hiragino Sans", "Yu Gothic", sans-serif';
+const F_MONO = '"JetBrains Mono", "IBM Plex Mono", monospace';
+const F_DOTO = 'Doto, VT323, monospace';
+const F_VT = 'VT323, monospace';
+const fnt = (w, s, f, it) => `${it ? 'italic ' : ''}${w} ${s}px ${f}`;
+function seeded(s) { return () => { s |= 0; s = s + 0x6D2B79F5 | 0; let t = Math.imul(s ^ s >>> 15, 1 | s); t = t + Math.imul(t ^ t >>> 7, 61 | t) ^ t; return ((t ^ t >>> 14) >>> 0) / 4294967296; }; }
+function txt(c, s, x, y, f, col, align = 'left', base = 'alphabetic') { c.font = f; c.fillStyle = col; c.textAlign = align; c.textBaseline = base; c.fillText(s, x, y); }
+function fitText(c, s, maxW) { if (c.measureText(s).width <= maxW) return s; let lo = 0, hi = s.length; while (lo < hi) { const m = (lo + hi + 1) >> 1; if (c.measureText(s.slice(0, m) + '…').width <= maxW) lo = m; else hi = m - 1; } return s.slice(0, lo) + '…'; }
+function rr(c, x, y, w, h, r) { c.beginPath(); if (c.roundRect) c.roundRect(x, y, w, h, r); else c.rect(x, y, w, h); }
+function jp(c, kanji, en, x, y, size, col, enCol) {
+  c.textAlign = 'left'; c.textBaseline = 'alphabetic';
+  c.font = fnt(700, size, F_JP); c.fillStyle = col; c.fillText(kanji, x, y);
+  const w = c.measureText(kanji).width;
+  c.font = fnt(600, Math.max(8, Math.round(size * 0.52)), F_BAR); c.fillStyle = enCol || rgba(P.gray);
+  c.fillText(en, x + w + 5, y);
+  return w + 5 + c.measureText(en).width;
+}
+function wrap(text, cols, maxLines) {
+  const out = []; let s = String(text || '').replace(/\s+/g, ' ').trim();
+  while (s.length && out.length < maxLines) {
+    if (s.length <= cols) { out.push(s); break; }
+    let cut = s.lastIndexOf(' ', cols); if (cut < cols * 0.55) cut = cols;
+    out.push(s.slice(0, cut)); s = s.slice(cut).trimStart();
+  }
+  return out;
+}
+const theme = f => ({
+  hot: mix(P.orange, P.red, smooth(f, 0.35, 0.85)),
+  grid: mix(P.green, P.red, smooth(f, 0.6, 1)),
+  code: mix(P.green, P.red, smooth(f, 0.5, 0.92)),
+  panel: mix([7, 10, 18], [26, 4, 6], smooth(f, 0.55, 1)),
+  edge: mix([46, 60, 74], [130, 20, 24], smooth(f, 0.45, 0.95)),
+});
+
+// ---------------------------------------------------------------- vocab
+const AG = { executor: ['執行', 'EXECUTOR'], mission_controller: ['管制', 'MISSION CTRL'], triage: ['選別', 'TRIAGE'],
+  core_release: ['出荷', 'CORE REL'], fleet_release: ['出荷', 'FLEET REL'], fleet_monitor: ['監視', 'MONITOR'] };
+const agJ = a => (AG[a] || ['作業', String(a || 'AGENT').toUpperCase()]);
+const GROUP = { slack: 'SLK', github: 'GH', sentry: 'SNT', grafana: 'GRF', bigquery: 'BQ', monitor: 'MON', missions: 'MSN',
+  gmail: 'GML', linear: 'LIN', security: 'SEC', logs: 'LOG', fleet: 'FLT', feedback: 'FBK', core: 'COR',
+  agent: 'AGT', dispatcher: 'DSP', dashboard: 'DSH', fleet_release: 'REL' };
+const GROUP_ORDER = ['slack', 'github', 'sentry', 'grafana', 'monitor', 'bigquery', 'missions', 'gmail', 'linear', 'security', 'logs', 'fleet', 'feedback', 'core'];
+const GROUP_KINDS = { slack: ['message', 'alert_posted', 'thread_reply'], github: ['checks_finished', 'pr_merged', 'released', 'review_requested'],
+  sentry: ['issue', 'regression'], grafana: ['alert_firing', 'alert_resolved'], bigquery: ['query_result', 'metric_reading'],
+  monitor: ['monitor_triggered', 'metric_reading'], missions: ['metric_reading'], gmail: ['email_received', 'email_screened_out'],
+  linear: ['agent_session', 'issue_updated'], security: ['issue'], logs: ['signature_seen'], fleet: ['release_available', 'task_created'],
+  feedback: ['feedback_classified'], core: ['release_available'] };
+const BOARD = [['in_progress', '稼働中', 'IN PROGRESS', 'g'], ['needs_human_input', '人間待ち', 'NEEDS HUMAN', 'r'], ['blocked', '停滞', 'BLOCKED', 'r'],
+  ['pending_release', '出荷待ち', 'PENDING REL', 'o'], ['released', '出荷済', 'RELEASED', 'g'], ['done', '完了', 'DONE', 'g']];
+const PW = { urgent: 3, high: 2, medium: 1.2, low: 0.8 };
+const pw = p => PW[p] || 1;
+
+// ---------------------------------------------------------------- layout (virtual units, VH≈900)
+let S = 1, VW = 1440, VH = 900, dpr = 1;
+const L = {};
+const chromeCv = document.createElement('canvas'), cctx = chromeCv.getContext('2d', { alpha: false });
+const stripL = document.createElement('canvas'), stripR = document.createElement('canvas');
+const traceCv = document.createElement('canvas'), tctx = traceCv.getContext('2d');
+let bandAspect = 0.15;
+const STRIP_LINES = 230, STRIP_LH = 9.2;
+let atlas = null, noiseCv = null, hexPat = null, vig = null, toxGrad = null, toxGradDim = null;
+let chromeF = -1, chromeDirty = true, stripBucket = -1;
+
+function layout() {
+  dpr = Math.min(window.devicePixelRatio || 1, 1.5);
+  const cw = innerWidth, ch = innerHeight;
+  let k = ch / 900; VH = 900; VW = cw / k;
+  if (VW < 1180) { k = cw / 1180; VW = 1180; VH = ch / k; }
+  S = dpr * k;
+  cv.width = chromeCv.width = Math.round(cw * dpr); cv.height = chromeCv.height = Math.round(ch * dpr);
+  const CW = 72, X0 = CW + 5, X1 = VW - CW - 5, IW = X1 - X0;
+  Object.assign(L, { cw: CW, x0: X0, x1: X1, iw: IW });
+  L.hdr = { x: X0, y: 4, w: IW, h: 58 };
+  const top = 68, avail = VH - top - 4;
+  const mainH = Math.round(avail * 0.565);
+  L.psy = { x: X0, y: top, w: Math.round(IW * 0.62), h: mainH };
+  L.tox = { x: X0 + L.psy.w + 6, y: top, w: IW - L.psy.w - 6, h: mainH };
+  const midY = top + mainH + 6, midH = Math.round(avail * 0.18);
+  L.cd = { x: X0, y: midY, w: Math.round(IW * 0.5), h: midH };
+  const rx = X0 + L.cd.w + 6, rw = (X1 - rx - 12) / 3;
+  L.ro = [0, 1, 2].map(i => ({ x: rx + i * (rw + 6), y: midY, w: rw, h: midH }));
+  const stY = midY + midH + 5;
+  L.strip = { x: X0, y: stY, w: IW, h: 24 };
+  const wy = stY + 29;
+  L.wall = { x: X0, y: wy, w: IW, h: VH - 4 - wy };
+  const p = L.psy;
+  Object.assign(p, { gx: p.x + 36, gy: p.y + 26, gw: p.w - 36 - 8, gh: p.h - 26 - 22, hdrH: 48, eegH: 30 });
+  p.ty = p.gy + p.hdrH + 4; p.th = p.gh - p.hdrH - p.eegH - 12; p.ey = p.ty + p.th + 6;
+  traceCv.width = Math.ceil(p.gw * S); traceCv.height = Math.ceil((p.ey + p.eegH + 1 - p.ty) * S);
+  const t = L.tox;
+  Object.assign(t, { bx0: t.x + 92, bx1: t.x + t.w - 54, ry0: t.y + 74, ry1: t.y + t.h - 8 });
+  const w = L.wall;
+  Object.assign(w, { gx: w.x + 74, gy: w.y + 2, gw: w.w - 74, gh: w.h - 4 });
+  buildStatic();
+  chromeDirty = true; stripBucket = -1;
+}
+
+// ---------------------------------------------------------------- static textures
+function buildStatic() {
+  // feed thumbnails: 8 scenes × 3 tints (green, orange, red)
+  const TW = 48, TH = 30, tw = Math.ceil(TW * S), th = Math.ceil(TH * S);
+  atlas = document.createElement('canvas'); atlas.width = tw * 8; atlas.height = th * 3;
+  const a = atlas.getContext('2d');
+  [P.green, P.orange, P.red].forEach((col, ti) => {
+    for (let k = 0; k < 8; k++) {
+      a.save(); a.translate(k * tw, ti * th); a.scale(tw / TW, th / TH);
+      a.beginPath(); a.rect(0, 0, TW, TH); a.clip(); drawThumb(a, k, col, TW, TH); a.restore();
+    }
+  });
+  atlas.tw = tw; atlas.th = th;
+  noiseCv = document.createElement('canvas'); noiseCv.width = noiseCv.height = 192;
+  const nc = noiseCv.getContext('2d'), im = nc.createImageData(192, 192);
+  for (let i = 0; i < im.data.length; i += 4) { const v = rnd() < 0.5 ? rnd() * 90 : rnd() * 255; im.data[i] = v; im.data[i + 1] = v * 0.9; im.data[i + 2] = v * 0.85; im.data[i + 3] = 255; }
+  nc.putImageData(im, 0, 0);
+  vig = ctx.createRadialGradient(VW / 2, VH / 2, VH * 0.45, VW / 2, VH / 2, VW * 0.64);
+  vig.addColorStop(0, 'rgba(255,0,0,0)'); vig.addColorStop(1, 'rgba(255,20,20,0.85)');
+  buildHex();
+}
+function drawThumb(a, k, col, W, H) {
+  const R = seeded(k * 97 + 13);
+  a.fillStyle = '#020306'; a.fillRect(0, 0, W, H);
+  const g = a.createLinearGradient(0, 0, 0, H); g.addColorStop(0, rgba(col, 0.30)); g.addColorStop(1, rgba(col, 0.05));
+  a.fillStyle = g; a.fillRect(0, 0, W, H);
+  a.fillStyle = rgba(col, 0.75); a.strokeStyle = rgba(col, 0.9); a.lineWidth = 0.8;
+  const kind = k % 8;
+  if (kind === 0 || kind === 4) {
+    a.beginPath(); a.moveTo(0, H); let y = H * 0.55;
+    for (let x = 0; x <= W; x += 3) { y = clamp(y + (R() - 0.5) * 6, H * 0.3, H * 0.75); a.lineTo(x, y); }
+    a.lineTo(W, H); a.closePath(); a.fillStyle = rgba(col, 0.35); a.fill();
+    a.fillStyle = rgba(col, 0.85);
+    for (let i = 0; i < (kind === 4 ? 14 : 5); i++) { const x = R() * W, h = 6 + R() * (kind === 4 ? 22 : 10), b = H - R() * 3; a.beginPath(); a.moveTo(x, b - h); a.lineTo(x - h * 0.22, b); a.lineTo(x + h * 0.22, b); a.closePath(); a.fill(); }
+  } else if (kind === 1) {
+    for (let x = 0; x < W;) { const w = 3 + R() * 7, h = 6 + R() * 20; a.fillStyle = rgba(col, 0.3 + R() * 0.4); a.fillRect(x, H - h, w - 1, h); for (let j = 0; j < 4; j++) { a.fillStyle = rgba(col, 0.9); a.fillRect(x + R() * (w - 2), H - R() * h, 0.8, 0.8); } x += w; }
+  } else if (kind === 2) {
+    a.globalAlpha = 0.35; for (let x = 0; x < W; x += 8) a.fillRect(x, 0, 0.5, H); for (let y = 0; y < H; y += 6) a.fillRect(0, y, W, 0.5); a.globalAlpha = 1;
+    a.beginPath(); for (let x = 0; x <= W; x++) { const y = H / 2 + Math.sin(x * 0.4) * 6 * R() + (R() - 0.5) * 4; x ? a.lineTo(x, y) : a.moveTo(x, y); } a.stroke();
+  } else if (kind === 3) {
+    for (let r = 4; r < 16; r += 4) { a.beginPath(); a.arc(W / 2, H / 2, r, 0, 6.3); a.stroke(); }
+    a.beginPath(); a.moveTo(W / 2, H / 2); a.arc(W / 2, H / 2, 15, -0.4, 0.5); a.closePath(); a.fillStyle = rgba(col, 0.45); a.fill();
+    for (let i = 0; i < 4; i++) a.fillRect(W / 2 + (R() - 0.5) * 26, H / 2 + (R() - 0.5) * 22, 1.5, 1.5);
+  } else if (kind === 5) {
+    a.beginPath(); a.arc(W * 0.6, H * 0.55, 7, 0, 6.3); a.fillStyle = rgba(col, 0.7); a.fill();
+    for (let y = H * 0.6; y < H; y += 2.5) { a.fillStyle = rgba(col, 0.15 + R() * 0.4); a.fillRect(0, y, W, 1.2); }
+    a.strokeStyle = rgba(col, 0.9); a.beginPath(); a.moveTo(W * 0.2, H); a.lineTo(W * 0.25, H * 0.2); a.lineTo(W * 0.3, H); a.moveTo(W * 0.15, H * 0.35); a.lineTo(W * 0.35, H * 0.35); a.stroke();
+  } else if (kind === 6) {
+    for (let x = 2; x < W - 2; x += 4) { const h = 3 + R() * (H - 8); a.fillStyle = rgba(col, 0.4 + R() * 0.5); a.fillRect(x, H - 2 - h, 2.6, h); }
+  } else {
+    a.font = '5px "JetBrains Mono", monospace'; a.fillStyle = rgba(col, 0.85);
+    for (let y = 5; y < H; y += 5) a.fillText(Array.from({ length: 12 }, () => '0123456789ABCDEF'[Math.floor(R() * 16)]).join(''), 1, y);
+  }
+  a.fillStyle = 'rgba(0,0,0,0.35)'; for (let y = 0; y < H; y += 1.6) a.fillRect(0, y, W, 0.6);
+}
+function buildHex() {
+  const R = 46, w = Math.sqrt(3) * R, h = 3 * R;
+  const c = document.createElement('canvas'); c.width = Math.round(w * S); c.height = Math.round(h * S);
+  const x = c.getContext('2d'); x.scale(c.width / w, c.height / h);
+  x.fillStyle = '#3a0205'; x.fillRect(0, 0, w, h);
+  for (const [cx, cy] of [[0, 0], [w, 0], [w / 2, 1.5 * R], [0, 3 * R], [w, 3 * R]]) {
+    x.beginPath();
+    for (let i = 0; i < 6; i++) { const an = Math.PI / 6 + i * Math.PI / 3; const px = cx + (R - 3) * Math.cos(an), py = cy + (R - 3) * Math.sin(an); i ? x.lineTo(px, py) : x.moveTo(px, py); }
+    x.closePath();
+    const g = x.createLinearGradient(cx, cy - R, cx, cy + R); g.addColorStop(0, '#ff4038'); g.addColorStop(1, '#b8101a');
+    x.fillStyle = g; x.fill(); x.lineWidth = 2.2; x.strokeStyle = '#ff8a7a'; x.stroke();
+    x.save(); x.translate(cx, cy); x.textAlign = 'center'; x.textBaseline = 'middle'; x.fillStyle = '#3a0206';
+    x.font = fnt(800, 16, F_BAR, true); x.fillText('EMERGENCY', 0, -4);
+    x.font = fnt(700, 9, F_JP); x.fillText('緊急事態', 0, 11); x.restore();
+  }
+  hexPat = ctx.createPattern(c, 'repeat');
+  if (hexPat.setTransform) hexPat.setTransform(new DOMMatrix([w / c.width, 0, 0, h / c.height, 0, 0]));
+}
+
+// ---------------------------------------------------------------- data
+let RAW = null, usingSample = false, ingestAt = performance.now();
+const dialQ = new URLSearchParams(location.search).get('dial');
+let override = dialQ != null && /^[0-9]$/.test(dialQ) ? +dialQ : null, fT = 0, F = 0, VM = null;
+let bands = [], tiles = [], tileBy = new Map(), hotTiles = [];
+const snipQ = [], evQ = [];
+let lastSnipAt = 0, lastEvAt = 0, snipAcc = 0, evAcc = 0, lostTimer = 0, spendShown = 0;
+
+async function poll() {
+  let d = null;
+  if (!DEMO) {
+    const ac = new AbortController(), timer = setTimeout(() => ac.abort(), 15000);
+    try { const r = await fetch(`/api/fleet/brain?t=${encodeURIComponent(TOKEN)}`, { cache: 'no-store', signal: ac.signal }); if (r.ok) { const j = await r.json(); if (j && j.ok !== false) d = j; } } catch (e) { /* fall back */ }
+    clearTimeout(timer);
+  }
+  if (!d) {
+    if (RAW) return;
+  } else usingSample = false;
+  if (d) ingest(d);
+}
+
+function ingest(d) {
+  const first = !RAW;
+  spotProblems(d);
+  RAW = d; ingestAt = performance.now();
+  syncBands(d.running || []);
+  syncTiles(d.sources, d.events || []);
+  const sn = (d.snippets || []).filter(s => s && s.text).sort((a, b) => a.at - b.at);
+  const now = performance.now();
+  if (first) {
+    for (const b of bands) if (b.run) { for (let i = sn.length - 1; i >= 0; i--) if (sn[i].run === b.run.id) { b.setStamp(sn[i], true); break; } }
+  } else {
+    const fresh = sn.filter(s => s.at > lastSnipAt);
+    fresh.forEach((s, i) => snipQ.push({ rel: now + i * 9000 / Math.max(1, fresh.length), s }));
+  }
+  if (sn.length) lastSnipAt = Math.max(lastSnipAt, sn[sn.length - 1].at);
+  const ev = (d.events || []).map(e => Object.assign({ t: Date.parse(e.at) || 0 }, e)).sort((a, b) => a.t - b.t);
+  if (!first) {
+    const fresh = ev.filter(e => e.t > lastEvAt);
+    fresh.forEach((e, i) => evQ.push({ rel: now + i * 9000 / Math.max(1, fresh.length), e }));
+  }
+  if (ev.length) lastEvAt = Math.max(lastEvAt, ev[ev.length - 1].t);
+  rebuildVM();
+  stripBucket = -1;
+}
+
+function synthWaiting(list, f) {
+  if (f <= 0.001 || !list.length) return [];
+  const target = -65 * Math.log(1 - Math.min(f, 0.965));
+  let out = [], cum = 0;
+  for (const w of list) {
+    const p = pw(w.priority) * Math.log2(1 + w.hours);
+    if (cum + p <= target) { out.push(w); cum += p; continue; }
+    const rem = target - cum;
+    if (rem > 0.4) { out.push(Object.assign({}, w, { hours: Math.round((Math.pow(2, rem / pw(w.priority)) - 1) * 10) / 10 })); cum = target; }
+    break;
+  }
+  if (cum < target - 0.5 && out.length === list.length) {
+    let lo = 1, hi = 1e4;
+    for (let i = 0; i < 40; i++) { const m = Math.sqrt(lo * hi); const s = out.reduce((a, w) => a + pw(w.priority) * Math.log2(1 + w.hours * m), 0); if (s < target) lo = m; else hi = m; }
+    out = out.map(w => Object.assign({}, w, { hours: Math.round(w.hours * lo * 10) / 10 }));
+  }
+  return out;
+}
+
+function rebuildVM() {
+  if (!RAW) return;
+  const d = RAW, live = override == null;
+  fT = live ? clamp(+d.frustration || 0) : override / 9;
+  const waiting = live ? (d.waiting || []).slice() : synthWaiting((d.waiting || []).slice(), fT);
+  const people = {}, hoursBy = {};
+  let hours = 0, longest = 0;
+  for (const w of waiting) { people[w.on] = (people[w.on] || 0) + 1; hoursBy[w.on] = (hoursBy[w.on] || 0) + w.hours; hours += w.hours; longest = Math.max(longest, w.hours); }
+  const wt = d.waitTotals;
+  let count = waiting.length;
+  if (live && wt) { count = wt.count || count; hours = wt.hours || hours; longest = wt.longestH || longest; if (wt.people) Object.assign(people, wt.people); }
+  const ppl = Object.entries(people).sort((a, b) => b[1] - a[1] || (hoursBy[b[0]] || 0) - (hoursBy[a[0]] || 0));
+  const bs = (d.board && d.board.byStatus) || {};
+  const inP = bs.in_progress || 0, blk = bs.blocked || 0;
+  const sync = inP + count + blk > 0 ? 100 * inP / (inP + count + blk) : 100;
+  // runs over the window the last 60 runs cover, and the spend rate they imply
+  const dataNow = d.at || Date.now();
+  const runs = (d.recentRuns || []).map(r => ({ s: Date.parse(r.startedAt) || dataNow, e: Date.parse(r.endedAt) || 0, st: r.status, cost: +r.cost || 0, agent: r.agent }));
+  const starts = runs.map(r => r.s).sort((a, b) => b - a);
+  const oldest = starts.length ? starts[Math.min(starts.length - 1, Math.floor(starts.length * 0.85))] : dataNow;
+  const span = Math.max(5 * 60e3, dataNow - oldest);
+  const bins = new Array(12).fill(0);
+  for (const r of runs) if (r.s >= oldest) bins[clamp(Math.floor((r.s - oldest) / span * 12), 0, 11)]++;
+  const spent = runs.filter(r => r.e && dataNow - r.e < span).reduce((a, r) => a + r.cost, 0);
+  const spendRate = spent / (span / 1000);
+  if (!VM || Math.abs((+d.spendToday || 0) - VM.spend) > 0.001) spendShown = Math.max(spendShown, +d.spendToday || 0);
+  VM = { waiting, ppl, hoursBy, count, hours, longest, sync, inP, blk, runs10: +d.runsPer10Min || 0, spend: +d.spendToday || 0,
+    spendRate, bins, runs, spanMin: span / 60e3, running: (d.running || []).length,
+    sources: (d.sources && d.sources.total) || tiles.length, board: bs, boardTotal: (d.board && d.board.total) || 0, paused: !!d.paused };
+  if (override != null) spendShown = VM.spend;
+  chromeDirty = true;
+}
+
+// ---------------------------------------------------------------- psychograph channels
+const RING = 680;
+let Tnow = performance.now() / 1000;
+class Band {
+  constructor(run) {
+    this.run = run; this.deadAt = 0;
+    this.px = new Float32Array(RING); this.py = new Float32Array(RING); this.head = 0; this.cnt = 0;
+    this.cx = 0.5; this.cy = 0.1 + rnd() * 0.8; this.vy = (rnd() - 0.5) * 0.02; this.th = rnd() * 6.28; this.w = 0.4; this.t = rnd() * 100;
+    this.p1 = rnd() * 6; this.p2 = rnd() * 6; this.ph = rnd() * 6;
+    this.e = 0.5; this.flash = 0; this.stamp = null; this.clip = 0;
+    this.eeg = new Float32Array(60); this.eh = 0;
+  }
+  base() { return this.run && !this.deadAt ? 0.22 + 0.06 * Math.log10(1 + (this.run.tokensOut || 0)) : 0; }
+  setStamp(s, instant) {
+    this.stamp = { kind: s.kind, text: s.text, t0: instant ? Tnow - 30 : Tnow, y: 0.08 + rnd() * 0.5, lines: null, cols: 0 };
+    if (!instant) { this.e = Math.min(1.8, this.e + 0.6); this.flash = 1; }
+  }
+  step(dt) {
+    this.flash = Math.max(0, this.flash - dt * 2.2);
+    const live = this.run && !this.deadAt;
+    const base = this.base();
+    this.e = base + (this.e - base) * Math.exp(-dt * 0.8);
+    let v = live ? 0.14 + this.e * 0.42 + (rnd() - 0.5) * 0.38 * (0.35 + this.e) : 0.5 + (rnd() - 0.5) * 0.02;
+    if (live && F > 0.55 && rnd() < F * 0.18) v += rnd() * 1.4;
+    this.eeg[this.eh] = v; this.eh = (this.eh + 1) % this.eeg.length;
+    if (!live) return;
+    const amp = (0.62 + 0.5 * this.e) * (1 + 1.0 * smooth(F, 0.45, 1));
+    const sub = Math.round(6 + this.e * 10 + F * 6);
+    for (let i = 0; i < sub; i++) {
+      this.t += dt / sub;
+      this.w = clamp(this.w + (rnd() - 0.5) * 0.35, 0.14, 0.95);
+      this.th += this.w * (0.55 + this.e * 0.9);
+      this.vy = this.vy * 0.985 + (rnd() - 0.5) * 0.0024 * (0.5 + this.e);
+      this.cy += this.vy + (rnd() - 0.5) * 0.012 * (0.4 + this.e);
+      if (this.cy < 0.06) { this.cy = 0.06; this.vy = Math.abs(this.vy); } else if (this.cy > 0.94) { this.cy = 0.94; this.vy = -Math.abs(this.vy); }
+      this.cx += (rnd() - 0.5) * 0.03 + (0.5 - this.cx) * 0.03;
+      const rx = (0.36 + 0.16 * Math.sin(this.t * 1.3 + this.p1)) * amp;
+      const ry = rx * bandAspect * (0.75 + 0.9 * Math.abs(Math.sin(this.t * 0.7 + this.p2)));
+      let x = this.cx + rx * Math.cos(this.th) + 0.07 * Math.cos(this.th * 2.7);
+      let y = this.cy + ry * Math.sin(this.th + this.ph) + bandAspect * 0.06 * Math.sin(this.th * 3.3);
+      if (F > 0.7 && rnd() < (F - 0.7) * 0.025) { y += (rnd() < 0.5 ? -1 : 1) * (0.25 + rnd() * 0.5); x = this.cx + (rnd() - 0.5) * 0.3; }
+      this.px[this.head] = x; this.py[this.head] = y; this.head = (this.head + 1) % RING; if (this.cnt < RING) this.cnt++;
+    }
+  }
+}
+function syncBands(running) {
+  const ids = new Set(running.map(r => r.id));
+  const next = [];
+  for (const b of bands) {
+    if (!b.run) continue;
+    if (ids.has(b.run.id)) { b.run = running.find(r => r.id === b.run.id); b.deadAt = 0; next.push(b); }
+    else if (!b.deadAt) { b.deadAt = performance.now(); next.push(b); }
+  }
+  for (const r of running) if (!next.some(b => b.run && b.run.id === r.id)) {
+    const slot = next.findIndex(b => b.deadAt);
+    if (slot >= 0 && next.length >= running.length + 1) next[slot] = new Band(r); else next.push(new Band(r));
+  }
+  while (next.length < 8) next.push(new Band(null));
+  bands = next;
+}
+const liveBands = () => bands.filter(b => b.run && !b.deadAt);
+
+function emitSnippet(s) {
+  let b = bands.find(x => x.run && !x.deadAt && x.run.id === s.run);
+  if (!b) { const lb = liveBands(); const same = lb.filter(x => x.run.agent === s.agent); b = same.length ? pick(same) : lb.length ? pick(lb) : null; }
+  if (b) { b.setStamp(s, false); codeInject.push(s.text); if (codeInject.length > 40) codeInject.shift(); }
+}
+function recycleSnippet() {
+  const sn = RAW && RAW.snippets; if (!sn || !sn.length) return;
+  const lb = liveBands(); if (!lb.length) return;
+  const b = pick(lb);
+  const own = sn.filter(s => s.run === b.run.id);
+  const s = own.length ? pick(own) : pick(sn);
+  b.setStamp(s, false); codeInject.push(s.text); if (codeInject.length > 40) codeInject.shift();
+}
+
+// ---------------------------------------------------------------- source feed wall
+function syncTiles(src, events) {
+  const groups = (src && src.groups) || {};
+  const gs = Object.keys(groups).sort((a, b) => ((GROUP_ORDER.indexOf(a) + 1) || 99) - ((GROUP_ORDER.indexOf(b) + 1) || 99));
+  const names = [];
+  for (const g of gs) for (const n of groups[g]) names.push(n);
+  for (const e of events) if (e && e.source && !names.includes(e.source)) names.push(e.source);
+  tiles = names.map(n => tileBy.get(n) || {
+    name: n, group: n.includes(':') ? n.split(':')[0] : n, short: n.includes(':') ? n.split(':').slice(1).join(':').replace(/^knowledge-base:/, 'kb:') : n,
+    heat: 0, kind: '', outcome: '', lost: false, thumb: ri(8), roll: rnd(), w: 0, kinds: new Set(), last: 0,
+  });
+  tileBy = new Map(tiles.map(t => [t.name, t]));
+  for (const t of tiles) { t.w = 0; }
+  for (const e of events) { const t = tileBy.get(e.source); if (t) { t.w++; t.kinds.add(e.kind); } }
+  hotTiles = tiles.filter(t => t.w > 0);
+  chromeDirty = true;
+}
+function fireTile(t, kind, outcome) {
+  t.heat = 1; t.kind = String(kind || 'event').toUpperCase(); t.outcome = outcome || ''; t.last = Tnow;
+  if (t.lost && rnd() < 0.5) t.lost = false;
+}
+function simEvent() {
+  if (!tiles.length) return;
+  let t;
+  if (hotTiles.length && rnd() < 0.55) { const tot = hotTiles.reduce((a, x) => a + x.w, 0); let r = rnd() * tot; t = hotTiles.find(x => (r -= x.w) < 0) || hotTiles[0]; }
+  else t = pick(tiles);
+  if (t.lost) return;
+  const kinds = t.kinds.size ? [...t.kinds] : (GROUP_KINDS[t.group] || ['event']);
+  fireTile(t, pick(kinds), pick(['attached_to_task', 'attached_to_task', 'attached_to_task', 'created_task', 'deferred', 'dropped']));
+}
+function updateLost() {
+  const target = Math.round(tiles.length * (0.05 + 0.42 * Math.pow(F, 1.5)));
+  const lost = tiles.filter(t => t.lost);
+  if (lost.length < target) {
+    const cand = tiles.filter(t => !t.lost && t.heat < 0.1).sort((a, b) => a.w - b.w || a.last - b.last || rnd() - 0.5);
+    for (let i = 0; i < Math.min(target - lost.length, 8) && i < cand.length; i++) cand[ri(Math.min(cand.length, 30))].lost = true;
+  } else if (lost.length > target) {
+    for (let i = 0; i < Math.min(lost.length - target, 8); i++) pick(lost).lost = false;
+  }
+}
+
+// ---------------------------------------------------------------- code walls
+const codeInject = [];
+function buildStrips() {
+  const bucket = F < 0.4 ? 0 : F < 0.75 ? 1 : 2;
+  stripBucket = bucket;
+  const d = RAW || {};
+  const toks = [];
+  for (const s of (d.snippets || []).slice(0, 70)) toks.push(String(s.text).replace(/\s+/g, ''));
+  for (const s of codeInject) toks.push(String(s).replace(/\s+/g, ''));
+  for (const r of d.running || []) toks.push(`RUN${r.id}TOK=${r.tokensOut}MDL=${r.model}TASK=${r.taskId}`);
+  for (const t of tiles) toks.push(`${t.name}=${t.lost ? 'LOST' : 'OK'}`);
+  for (const w of (VM && VM.waiting) || []) toks.push(`WAIT#${w.id}ON=${String(w.on).toUpperCase()}H=${w.hours}P=${w.priority}`);
+  const hex = () => Array.from({ length: 10 }, () => '0123456789ABCDEF'[ri(16)]).join('');
+  for (let i = 0; i < 60; i++) toks.push(`${hex()}gauge=sync\\lnk.A${ri(99)}n1=${hex()}`);
+  for (const [cv2, seedShift] of [[stripL, 0], [stripR, 1]]) {
+    const arr = toks.slice(); for (let i = arr.length - 1; i > 0; i--) { const j = ri(i + 1); [arr[i], arr[j]] = [arr[j], arr[i]]; }
+    const all = arr.join(seedShift ? '|' : ';');
+    const cols = 13;
+    cv2.width = Math.ceil(L.cw * S); cv2.height = Math.ceil(STRIP_LINES * STRIP_LH * S);
+    const c = cv2.getContext('2d');
+    c.setTransform(S, 0, 0, S, 0, 0);
+    c.fillStyle = '#030509'; c.fillRect(0, 0, L.cw, STRIP_LINES * STRIP_LH);
+    c.font = fnt(400, 8.2, F_MONO); c.textBaseline = 'top';
+    const base = [P.green, mix(P.green, P.orange, 0.6), P.red][bucket];
+    for (let i = 0; i < STRIP_LINES; i++) {
+      const off = (i * cols + seedShift * 7) % Math.max(1, all.length - cols);
+      const line = all.slice(off, off + cols);
+      const r = rnd();
+      c.fillStyle = r < 0.06 ? rgba(P.white, 0.85) : r < 0.16 ? rgba(bucket ? P.red : P.orange, 0.95) : r < 0.4 ? rgba(base, 0.85) : rgba(base, 0.42);
+      if (bucket === 2 && r > 0.97) { c.fillStyle = rgba(P.red, 0.9); c.fillRect(2, i * STRIP_LH, L.cw - 4, STRIP_LH - 1); c.fillStyle = '#000'; c.fillText(seedShift ? '精神汚染 ALERT' : 'WAITING:HUMAN', 4, i * STRIP_LH + 0.5); continue; }
+      c.fillText(line, 3, i * STRIP_LH + 0.5);
+    }
+  }
+}
+let scrollL = 0, scrollR = 0;
+function drawCodeWalls(dt) {
+  const act = liveBands().reduce((a, b) => a + b.e, 0) / Math.max(1, liveBands().length);
+  const sp = 26 + 50 * act + 90 * F * F;
+  scrollL += dt * sp; scrollR += dt * sp * 1.27;
+  const Hs = STRIP_LINES * STRIP_LH;
+  for (const [cvS, x, off] of [[stripL, 0, scrollL], [stripR, VW - L.cw, scrollR]]) {
+    let y = (off % Hs) - Hs;
+    while (y < VH) { ctx.drawImage(cvS, x, y, L.cw, Hs); y += Hs; }
+  }
+  const th = theme(F);
+  ctx.fillStyle = rgba(th.code, 0.8);
+  ctx.fillRect(L.cw + 1, 0, 1.2, VH); ctx.fillRect(VW - L.cw - 2.2, 0, 1.2, VH);
+  // newest stamp scanning down each wall
+  const yL = (Tnow * 140) % VH, yR = VH - ((Tnow * 110) % VH);
+  ctx.fillStyle = rgba(th.code, 0.18); ctx.fillRect(0, yL - 30, L.cw, 30); ctx.fillRect(VW - L.cw, yR, L.cw, 30);
+}
+
+// ---------------------------------------------------------------- chrome (static layer, rebuilt on data / dial change)
+function panel(c, r, th, title) {
+  c.fillStyle = rgba(th.panel, 0.96); c.fillRect(r.x, r.y, r.w, r.h);
+  c.strokeStyle = rgba(th.edge, 1); c.lineWidth = 1; c.strokeRect(r.x + 0.5, r.y + 0.5, r.w - 1, r.h - 1);
+  c.fillStyle = rgba(th.hot, 0.9);
+  for (const [x, y, sx, sy] of [[r.x, r.y, 1, 1], [r.x + r.w, r.y, -1, 1], [r.x, r.y + r.h, 1, -1], [r.x + r.w, r.y + r.h, -1, -1]]) { c.fillRect(x, y, 10 * sx, 2 * sy); c.fillRect(x, y, 2 * sx, 10 * sy); }
+}
+function capsules(c, x, y, w, h, col) { c.fillStyle = col; rr(c, x - 9, y + 2, 5, h - 4, 2.5); c.fill(); rr(c, x + w + 4, y + 2, 5, h - 4, 2.5); c.fill(); }
+
+function buildChrome() {
+  chromeF = F; chromeDirty = false;
+  const c = cctx, th = theme(F);
+  c.setTransform(1, 0, 0, 1, 0, 0); c.fillStyle = '#04060c'; c.fillRect(0, 0, chromeCv.width, chromeCv.height);
+  c.setTransform(S, 0, 0, S, 0, 0);
+  c.fillStyle = rgba(th.edge, 0.35);
+  for (let x = L.x0; x < L.x1; x += 18) for (let y = 4; y < VH; y += 18) c.fillRect(x, y, 1, 1);
+  if (!VM) return;
+  chromeHeader(c, th); chromePsy(c, th); chromeTox(c, th); chromeCd(c, th); chromeRo(c, th); chromeStrip(c, th); chromeWall(c, th);
+}
+
+function chromeHeader(c, th) {
+  const h = L.hdr, hot = rgba(th.hot);
+  // frame plate, Danang style
+  c.font = fnt(800, 31, F_BAR, true);
+  const title = "THIS IS WHAT AN AI'S BRAIN LOOKS LIKE";
+  const tw = c.measureText(title).width + 26;
+  c.strokeStyle = hot; c.lineWidth = 2; c.strokeRect(h.x + 10, h.y + 1, tw, h.h - 2);
+  capsules(c, h.x + 10, h.y + 1, tw, h.h - 2, hot);
+  txt(c, title, h.x + 22, h.y + 31, fnt(800, 31, F_BAR, true), hot);
+  c.fillStyle = hot; c.fillRect(h.x + 22, h.y + 36, tw - 24, 1.5);
+  c.textAlign = 'right'; c.font = fnt(700, 14, F_BAR, true); c.fillStyle = hot; c.textBaseline = 'alphabetic';
+  c.fillText('on FLEET-01 ORIGINAL', h.x + tw, h.y + 52);
+  c.font = fnt(700, 13, F_JP); c.textAlign = 'left'; c.fillText('これがAIの脳だ', h.x + 24, h.y + 52);
+  let x = h.x + tw + 34;
+  // mental state
+  const st = F < 0.3 ? ['正常', 'NORMAL', P.green] : F < 0.6 ? ['注意', 'CAUTION', P.amber] : F < 0.86 ? ['危険', 'DANGER', P.red] : ['崩壊', 'COLLAPSE', P.red];
+  txt(c, '精神状態 MENTAL STATE', x, h.y + 13, fnt(600, 10, F_BAR), rgba(P.gray));
+  c.font = fnt(800, 34, F_JP); c.fillStyle = rgba(st[2]); c.textAlign = 'left'; c.fillText(st[0], x, h.y + 49);
+  const sw = c.measureText(st[0]).width;
+  txt(c, st[1], x + sw + 6, h.y + 49, fnt(700, 13, F_BAR), rgba(st[2], 0.8));
+  x += Math.max(150, sw + 80);
+  // board lamps
+  const bs = VM.board, lampW = 66;
+  const room = Math.floor((h.x + h.w - 170 - x) / (lampW + 4));
+  L.lamps = [];
+  BOARD.slice(0, Math.max(0, room)).forEach(([key, kj, en, tone], i) => {
+    const lx = x + i * (lampW + 4), ly = h.y + 4;
+    const n = key === 'needs_human_input' ? VM.count : (bs[key] || 0);
+    const col = tone === 'g' ? P.green : tone === 'r' ? P.red : P.orange;
+    c.strokeStyle = rgba(col, 0.7); c.lineWidth = 1; c.strokeRect(lx + 0.5, ly + 0.5, lampW, 50);
+    txt(c, kj, lx + 5, ly + 16, fnt(700, 13, F_JP), rgba(col));
+    txt(c, en, lx + 5, ly + 27, fnt(600, 8.5, F_BAR), rgba(P.gray));
+    txt(c, String(n), lx + lampW - 4, ly + 47, fnt(900, 19, F_DOTO), rgba(col), 'right');
+    L.lamps.push({ x: lx, y: ly, w: lampW, col, alarm: tone === 'r' && n > 0 });
+  });
+  // dial HUD frame (values drawn live)
+  L.dial = { x: h.x + h.w - 160, y: h.y + 4, w: 160, h: 52 };
+  c.strokeStyle = rgba(P.gray, 0.5); c.strokeRect(L.dial.x + 0.5, L.dial.y + 0.5, L.dial.w - 1, L.dial.h - 1);
+}
+
+function chromePsy(c, th) {
+  const p = L.psy, hot = rgba(th.hot), grid = th.grid;
+  panel(c, p, th);
+  let x = p.x + 10;
+  x += jp(c, '心理グラフ', 'PSYCHOGRAPHIC DISPLAY · PHASE 4 LINK A*', x, p.y + 19, 16, hot);
+  const nLive = liveBands().length;
+  txt(c, `FLEET-01 PILOTS: ${pad(nLive, 2)}  ·  DATA ANALYZED BY MAGI`, p.x + p.w - 10, p.y + 18, fnt(700, 11, F_BAR), hot, 'right');
+  // axes
+  c.strokeStyle = hot; c.lineWidth = 1.6;
+  c.beginPath(); c.moveTo(p.gx, p.gy); c.lineTo(p.gx, p.gy + p.gh); c.lineTo(p.gx + p.gw, p.gy + p.gh); c.stroke();
+  c.font = fnt(600, 10, F_BAR); c.fillStyle = hot; c.textAlign = 'right'; c.textBaseline = 'middle';
+  for (let i = 0; i < 12; i++) { const y = p.gy + (i + 0.5) * p.gh / 12; c.fillRect(p.gx - 4, y, 4, 1); c.fillText('+' + pad(12 - i, 2), p.gx - 6, y); }
+  c.textAlign = 'center'; c.textBaseline = 'top';
+  for (let i = 0; i <= 12; i++) { const xx = p.gx + i * p.gw / 12; c.fillRect(xx, p.gy + p.gh, 1, 4); c.fillText(i === 0 ? '-10' : i === 1 ? '±0' : '+' + (i - 1) * 10, xx, p.gy + p.gh + 6); }
+  // channels
+  const n = bands.length, bw = p.gw / n;
+  bandAspect = (bw - 6) / p.th;
+  for (let i = 0; i <= n; i++) {
+    const xx = p.gx + i * bw;
+    c.fillStyle = rgba(grid, 0.55); c.fillRect(xx - 0.75, p.gy, 1.5, p.gh);
+    c.fillStyle = rgba(grid, 0.28); c.fillRect(xx - 2.5, p.gy + p.hdrH, 5, 1);
+  }
+  c.fillStyle = rgba(grid, 0.5);
+  for (let i = 0; i < n; i++) for (let j = 1; j < 8; j++) {
+    const cx = p.gx + (i + 0.5) * bw, cy = p.ty + j * p.th / 8;
+    c.fillRect(cx - 3, cy - 0.5, 6, 1); c.fillRect(cx - 0.5, cy - 3, 1, 6);
+  }
+  c.fillStyle = rgba(grid, 0.22); c.fillRect(p.gx, p.ey - 3, p.gw, 0.8);
+  // channel headers
+  for (let i = 0; i < n; i++) {
+    const b = bands[i], bx = p.gx + i * bw + 3, w = bw - 6, y = p.gy + 3;
+    if (!b.run) { txt(c, '未接続', bx + w / 2, y + 16, fnt(700, 11, F_JP), rgba(P.gray, 0.6), 'center'); txt(c, 'NO PILOT', bx + w / 2, y + 28, fnt(600, 8.5, F_BAR), rgba(P.gray, 0.5), 'center'); continue; }
+    const [kj, en] = agJ(b.run.agent);
+    const col = b.deadAt ? rgba(P.gray, 0.7) : hot;
+    c.strokeStyle = col; c.lineWidth = 1.2; c.strokeRect(bx + 0.5, y + 0.5, w - 1, 19);
+    txt(c, kj, bx + 4, y + 15, fnt(700, 12, F_JP), col);
+    txt(c, String(b.run.id).slice(-5), bx + w - 3, y + 14, fnt(700, 9, F_DOTO), col, 'right');
+    c.font = fnt(600, 8.5, F_BAR); c.fillStyle = rgba(P.gray, 0.95); c.textAlign = 'left'; c.textBaseline = 'alphabetic';
+    c.fillText(fitText(c, b.deadAt ? '終了 TERMINATED' : en, w), bx, y + 30);
+    c.font = fnt(500, 8.5, F_BAR); c.fillStyle = rgba(P.white, 0.55);
+    const lines = wrapW(c, b.run.task || '', w, 2);
+    lines.forEach((ln, k) => c.fillText(ln, bx, y + 39 + k * 8.5));
+  }
+  // activity curve: runs started across the window the last 60 runs cover, as a staircase
+  const bins = VM.bins, mx = Math.max(1, ...bins);
+  c.strokeStyle = rgba(th.hot, 0.9); c.lineWidth = 1.8; c.beginPath();
+  const gy0 = p.gy + p.gh, gx0 = p.gx;
+  const span = p.gw;
+  c.moveTo(gx0, gy0);
+  const firstY = gy0 - (bins[0] / mx) * p.gh * 0.82;
+  for (let i = 0; i <= 20; i++) { const t = i / 20; c.lineTo(gx0 + t * span * 0.08, gy0 + (firstY - gy0) * (1 / (1 + Math.exp(-(t - 0.5) * 10)))); }
+  for (let i = 0; i < 12; i++) {
+    const x0 = gx0 + span * (0.08 + 0.92 * i / 12), x1 = gx0 + span * (0.08 + 0.92 * (i + 1) / 12);
+    const y = gy0 - (bins[i] / mx) * p.gh * 0.82 - 2;
+    c.lineTo(x0, y); c.lineTo(x1, y);
+  }
+  c.stroke();
+  txt(c, `RUNS STARTED · LAST ${Math.round(VM.spanMin)} MIN`, p.gx + p.gw - 4, p.gy + p.gh - 6, fnt(600, 9, F_BAR), rgba(th.hot, 0.8), 'right');
+}
+function wrapW(c, text, w, maxLines) {
+  const words = String(text).split(/\s+/); const out = []; let cur = '';
+  for (const wd of words) {
+    const t = cur ? cur + ' ' + wd : wd;
+    if (c.measureText(t).width <= w) cur = t;
+    else { if (cur) out.push(cur); cur = wd; if (out.length >= maxLines) break; }
+  }
+  if (out.length < maxLines && cur) out.push(cur);
+  if (out.length > maxLines) out.length = maxLines;
+  if (out.length === maxLines) out[maxLines - 1] = fitText(c, out[maxLines - 1], w);
+  return out;
+}
+
+// toxicity scale: hours → position along the bar, log2. CAUTION at 2 days, DANGER at 1 week.
+const H_DANGER = 168, H_CAUTION = 48, RANGE = 1.18;
+const fr = h => Math.log2(1 + Math.max(0, h)) / Math.log2(1 + H_DANGER) / RANGE;
+const POS_C = fr(H_CAUTION), POS_D = fr(H_DANGER), POS_0 = fr(8);
+let toxRows = [];
+function chromeTox(c, th) {
+  const t = L.tox, red = rgba(P.red), hot = rgba(th.hot);
+  panel(c, t, th);
+  c.textBaseline = 'alphabetic';
+  jp(c, '精神汚染度', 'MENTAL TOXICITY LEVEL', t.x + 10, t.y + 30, 24, red, rgba(P.red, 0.6));
+  txt(c, `ELAPSED TIME: ${Math.round(VM.hours)} hrs`, t.x + t.w - 10, t.y + 20, fnt(700, 14, F_BAR), red, 'right');
+  c.fillStyle = red; c.fillRect(t.x + 6, t.y + 46, t.w - 12, 2);
+  // scale
+  const bx0 = t.bx0, bw = t.bx1 - t.bx0;
+  c.font = fnt(700, 11, F_BAR); c.fillStyle = red; c.textAlign = 'center'; c.textBaseline = 'alphabetic';
+  [[0, '-100.0'], [POS_0, '+0'], [POS_C, '+10.0'], [POS_D, '+16.0']].forEach(([p, s]) => { const x = bx0 + p * bw; c.fillText(s, x, t.y + 62); c.fillRect(x - 0.5, t.y + 64, 1, 6); });
+  txt(c, '8H', bx0 + POS_0 * bw, t.y + 74 - 2, fnt(500, 7, F_BAR), rgba(P.gray, 0.8), 'center');
+  // gradients
+  toxGrad = ctx.createLinearGradient(bx0, 0, t.bx1, 0);
+  toxGradDim = c.createLinearGradient(bx0, 0, t.bx1, 0);
+  const tealF = P.teal, blueF = P.blue;
+  for (const [g, a] of [[toxGrad, 1], [toxGradDim, 0.16]]) {
+    g.addColorStop(0, rgba(tealF, a)); g.addColorStop(POS_C * 0.6, rgba(blueF, a)); g.addColorStop(POS_C - 0.001, rgba(P.violet, a));
+    g.addColorStop(POS_C, rgba(P.amber, a)); g.addColorStop(POS_D - 0.001, rgba(P.orange, a)); g.addColorStop(POS_D, rgba(P.red, a)); g.addColorStop(1, rgba(P.red, a));
+  }
+  // rows
+  const W = VM.waiting, n = W.length;
+  const top = t.ry0, bottom = t.ry1;
+  toxRows = [];
+  const bigN = Math.min(Math.max(n, 5), 5), bigH = 50;
+  for (let i = 0; i < bigN; i++) toxRows.push({ big: true, y: top + i * bigH, h: bigH, w: W[i] || null, i });
+  const restN = Math.max(0, n - bigN), restTop = top + bigN * bigH + 6;
+  const rh = restN ? Math.min(13, (bottom - restTop) / restN) : 0;
+  for (let i = 0; i < restN; i++) toxRows.push({ big: false, y: restTop + i * rh, h: rh, w: W[bigN + i], i: bigN + i });
+  const NP = 34; L.np = NP;
+  for (const r of toxRows) {
+    if (r.big) {
+      const by = r.y + 20, bh = 24;
+      r.by = by; r.bh = bh;
+      c.fillStyle = red; c.textAlign = 'left';
+      c.font = fnt(700, 9, F_BAR); c.fillText('SUBJECT', t.x + 10, r.y + 14);
+      c.font = fnt(700, 32, F_BAR); c.fillText(pad(r.i, 2), t.x + 10, r.y + 42);
+      const caution = '| CAUTION |', danger = '| DANGER';
+      c.font = fnt(700, 9, F_BAR); c.fillStyle = rgba(P.red, 0.85);
+      c.textAlign = 'center'; c.fillText(caution, bx0 + (POS_C + POS_D) / 2 * bw, r.y + 16);
+      c.textAlign = 'left'; c.fillText(danger, bx0 + POS_D * bw + 4, r.y + 16);
+      for (let k = 0; k < NP; k++) { c.fillStyle = toxGradDim; c.fillRect(bx0 + k * bw / NP, by, bw / NP * 0.62, bh); }
+      if (!r.w) { txt(c, r.i === 2 && !n ? '汚染なし · NO CONTAMINATION' : '被験者なし NO SUBJECT', bx0 + 4, by + 16, fnt(700, 11, F_JP), rgba(n ? P.gray : P.green, n ? 0.5 : 0.9)); continue; }
+      const w = r.w;
+      c.font = fnt(700, 10, F_BAR); c.fillStyle = red;
+      c.fillText(fitText(c, String(w.on).toUpperCase(), 44), t.x + 44, r.y + 26);
+      const pr = (w.priority || '—').toUpperCase(), prc = w.priority === 'urgent' || w.priority === 'high' ? P.red : w.priority === 'medium' ? P.amber : P.gray;
+      c.font = fnt(700, 8, F_BAR);
+      const pwid = c.measureText(pr).width + 6;
+      if (w.priority === 'urgent') { c.fillStyle = rgba(P.red); c.fillRect(t.x + 44, r.y + 31, pwid, 10); c.fillStyle = '#000'; }
+      else { c.strokeStyle = rgba(prc); c.lineWidth = 1; c.strokeRect(t.x + 44.5, r.y + 31.5, pwid, 10); c.fillStyle = rgba(prc); }
+      c.fillText(pr, t.x + 47, r.y + 39.5);
+      c.font = fnt(500, 8.5, F_BAR); c.fillStyle = rgba(P.white, 0.5);
+      c.fillText(fitText(c, `#${w.id} ${w.title}`, (POS_C * bw) - 8), bx0, r.y + 16);
+    } else {
+      r.by = r.y + 1; r.bh = Math.max(1.5, r.h - 3);
+      c.fillStyle = toxGradDim; c.fillRect(bx0, r.by, bw, r.bh);
+      if (r.h >= 7.5) {
+        c.font = fnt(600, Math.min(9, r.h - 1), F_BAR); c.fillStyle = rgba(P.red, 0.85); c.textAlign = 'left'; c.textBaseline = 'alphabetic';
+        c.fillText(pad(r.i, 2), t.x + 10, r.y + r.h - 2);
+        c.fillText(fitText(c, String(r.w.on).toUpperCase(), 50), t.x + 26, r.y + r.h - 2);
+        c.textAlign = 'right'; c.fillText(`${Math.round(r.w.hours)}H`, t.x + t.w - 8, r.y + r.h - 2);
+      }
+    }
+  }
+  if (n > toxRows.length) txt(c, `+${n - toxRows.length} MORE SUBJECTS`, t.x + t.w - 10, t.y + t.h - 6, fnt(700, 9, F_BAR), red, 'right');
+}
+
+function chromeCd(c, th) {
+  const r = L.cd;
+  const slab = mix(P.orange, P.red, smooth(F, 0.55, 0.95));
+  c.fillStyle = rgba(slab); c.fillRect(r.x, r.y, r.w, r.h);
+  c.fillStyle = 'rgba(0,0,0,0.85)';
+  c.strokeStyle = 'rgba(0,0,0,0.8)'; c.lineWidth = 1.5; c.strokeRect(r.x + 6, r.y + 5, 250, 22);
+  c.textBaseline = 'alphabetic';
+  jp(c, '人間待ち時間', 'TIME WAITED ON HUMANS', r.x + 12, r.y + 22, 15, 'rgba(0,0,0,0.9)', 'rgba(0,0,0,0.62)');
+  txt(c, `TASKS ${pad(VM.count, 2)}  ·  LONGEST ${Math.round(VM.longest)}H  ·  PEOPLE ${VM.ppl.length}`, r.x + r.w - 10, r.y + 21, fnt(700, 12, F_BAR), 'rgba(0,0,0,0.85)', 'right');
+  c.fillRect(r.x + 6, r.y + 31, r.w - 12, 1.5);
+  // digits size
+  c.font = fnt(900, 100, F_DOTO);
+  const mw = c.measureText('0000:00:00').width;
+  L.cdFs = Math.min(r.h * 0.66, 100 * (r.w - 30) / mw);
+  c.font = fnt(900, L.cdFs, F_DOTO); c.fillStyle = 'rgba(0,0,0,0.11)'; c.textAlign = 'left'; c.textBaseline = 'alphabetic';
+  c.fillText('8888:88:88', r.x + 14, r.y + 36 + L.cdFs * 0.8);
+  // per-person rows
+  c.fillStyle = 'rgba(0,0,0,0.5)'; c.fillRect(r.x + 6, r.y + r.h - 22, r.w - 12, 1);
+  c.font = fnt(500, 9.5, F_MONO); c.fillStyle = 'rgba(0,0,0,0.82)';
+  let x = r.x + 10;
+  const limit = r.x + r.w - 190;
+  for (const [name, n] of VM.ppl) {
+    const s = `${String(name).toUpperCase().replace(/ /g, '_')} ${pad(n, 2)}×${(VM.hoursBy[name] || 0).toFixed(0)}H`;
+    const w = c.measureText(s).width;
+    if (x + w > limit) break;
+    c.fillText(s, x, r.y + r.h - 8); x += w + 12;
+  }
+  if (!VM.ppl.length) c.fillText('人間待ちなし · NO ONE IS KEEPING US WAITING', x, r.y + r.h - 8);
+}
+
+function chromeRo(c, th) {
+  const defs = [['シンクロ率', 'SYNC RATIO'], ['実行数', 'RUNS / 10 MIN'], ['本日の支出', 'SPEND TODAY']];
+  L.ro.forEach((r, i) => {
+    const hot = rgba(th.hot);
+    c.fillStyle = rgba(th.panel, 0.96); c.fillRect(r.x, r.y, r.w, r.h);
+    c.strokeStyle = hot; c.lineWidth = 2; c.strokeRect(r.x + 12, r.y + 1, r.w - 24, r.h - 2);
+    capsules(c, r.x + 12, r.y + 1, r.w - 24, r.h - 2, hot);
+    jp(c, defs[i][0], defs[i][1], r.x + 20, r.y + 24, 15, hot);
+    c.fillStyle = hot; c.fillRect(r.x + 20, r.y + 30, r.w - 40, 1.2);
+    let sub = '';
+    if (i === 0) sub = `IN PROG ${VM.inP} / WAIT ${VM.count} / BLOCK ${VM.blk}`;
+    if (i === 1) sub = `RUNNING ${pad(VM.running, 2)} · 60 RUNS / ${Math.round(VM.spanMin)} MIN`;
+    if (i === 2) sub = `BURN ≈ $${(VM.spendRate * 3600).toFixed(0)} / HR`;
+    txt(c, sub, r.x + 20, r.y + r.h - 9, fnt(600, 10, F_BAR), rgba(P.gray), 'left');
+    if (i === 1) {
+      const mx = Math.max(1, ...VM.bins), x0 = r.x + 20, w = r.w - 40, y0 = r.y + r.h - 22;
+      VM.bins.forEach((v, k) => { c.fillStyle = rgba(th.hot, 0.35 + 0.65 * v / mx); const bh = 3 + 18 * v / mx; c.fillRect(x0 + k * w / 12, y0 - bh, w / 12 - 2, bh); });
+    }
+  });
+}
+
+function chromeStrip(c, th) {
+  const s = L.strip;
+  c.textBaseline = 'alphabetic';
+  let x = s.x + 2;
+  x += jp(c, '人間待ち', 'WAITING ON', x, s.y + 17, 14, rgba(P.red), rgba(P.red, 0.6)) + 10;
+  const barW = 60 * 4.2;
+  const limit = s.x + s.w - barW - 150;
+  L.tags = [];
+  c.font = fnt(700, 13, F_BAR);
+  for (const [name, n] of VM.ppl) {
+    const label = String(name).toUpperCase();
+    const w = c.measureText(label).width + 30;
+    if (x + w > limit) { txt(c, '…', x, s.y + 17, fnt(700, 13, F_BAR), rgba(P.red)); break; }
+    L.tags.push({ x, w, label, n });
+    x += w + 5;
+  }
+  if (!VM.ppl.length) txt(c, '— 誰も待っていない · NOBODY —', x, s.y + 17, fnt(700, 12, F_JP), rgba(P.green, 0.8));
+  jp(c, '直近60回', 'LAST 60 RUNS', s.x + s.w - barW - 132, s.y + 17, 12, rgba(th.hot));
+}
+
+function chromeWall(c, th) {
+  const w = L.wall;
+  c.textBaseline = 'alphabetic';
+  txt(c, '情報源', w.x + 2, w.y + 26, fnt(800, 22, F_JP), rgba(th.grid));
+  txt(c, 'SOURCE FEEDS', w.x + 2, w.y + 40, fnt(600, 10, F_BAR), rgba(P.gray));
+  txt(c, String(VM.sources), w.x + 2, w.y + 78, fnt(900, 34, F_DOTO), rgba(th.grid));
+  txt(c, '接続中', w.x + 2, w.y + 100, fnt(700, 14, F_JP), rgba(th.grid));
+  txt(c, 'PLUGGED IN', w.x + 2, w.y + 112, fnt(600, 10, F_BAR), rgba(P.gray));
+  const n = tiles.length; if (!n) return;
+  const rows = 4, cols = Math.ceil(n / rows);
+  const tw = (w.gw - (cols - 1) * 2) / cols, th2 = (w.gh - (rows - 1) * 3) / rows;
+  L.tileGeom = { cols, tw, th: th2 };
+  c.font = fnt(600, 7.5, F_BAR);
+  tiles.forEach((t, i) => {
+    const x = w.gx + (i % cols) * (tw + 2), y = w.gy + Math.floor(i / cols) * (th2 + 3);
+    t.x = x; t.y = y; t.w2 = tw; t.h2 = th2;
+    c.fillStyle = '#05080e'; c.fillRect(x, y, tw, th2);
+    c.strokeStyle = rgba(th.edge, 0.9); c.lineWidth = 0.8; c.strokeRect(x + 0.4, y + 0.4, tw - 0.8, th2 - 0.8);
+    c.fillStyle = rgba(th.grid, 0.9); c.textAlign = 'left';
+    const code = GROUP[t.group] || t.group.slice(0, 3).toUpperCase();
+    c.fillText(code, x + 2, y + 8);
+    const cw = c.measureText(code).width;
+    c.fillStyle = rgba(P.white, 0.6);
+    c.fillText(fitText(c, t.short, tw - cw - 6), x + cw + 4, y + 8);
+  });
+}
+
+// ---------------------------------------------------------------- live drawing
+function drawBands(dt) {
+  const p = L.psy, n = bands.length, bw = p.gw / n;
+  const tcol = mix(P.orange, P.red, smooth(F, 0.35, 0.85));
+  const grid = theme(F).grid;
+  const sc = rgba(tcol, 0.45), strong = rgba(mix(tcol, P.white, smooth(F, 0.7, 1) * 0.35), 1);
+  for (let i = 0; i < n; i++) {
+    const b = bands[i];
+    if (b.flash > 0.02) { ctx.fillStyle = rgba(P.green, b.flash * 0.13); ctx.fillRect(p.gx + i * bw + 1, p.gy + p.hdrH, bw - 2, p.gh - p.hdrH); }
+  }
+  // traces and EEG strips draw into their own layer, clipped to the graph, then land in one blit
+  const tc = tctx;
+  tc.setTransform(1, 0, 0, 1, 0, 0); tc.clearRect(0, 0, traceCv.width, traceCv.height);
+  tc.setTransform(S, 0, 0, S, -p.gx * S, -p.ty * S);
+  tc.lineJoin = 'bevel';
+  for (let i = 0; i < n; i++) {
+    const b = bands[i], bx = p.gx + i * bw;
+    const tx = bx + 3, tw = bw - 6, ty = p.ty, th = p.th;
+    const liveB = b.run && !b.deadAt;
+    const ey = p.ey, eh = p.eegH, E = b.eeg, m = E.length;
+    tc.strokeStyle = liveB ? rgba(grid, 0.95) : rgba(P.gray, 0.5); tc.lineWidth = 1;
+    tc.beginPath();
+    for (let k = 0; k < m; k++) { const v = E[(b.eh + k) % m]; const x = tx + k * tw / (m - 1), y = ey + eh - clamp(v, 0, 1) * eh; k ? tc.lineTo(x, y) : tc.moveTo(x, y); }
+    tc.stroke();
+    if (!liveB) { tc.strokeStyle = rgba(P.gray, 0.6); tc.beginPath(); tc.moveTo(tx, ty + th / 2); tc.lineTo(tx + tw, ty + th / 2); tc.stroke(); continue; }
+    const N = b.cnt, split = Math.floor(N * 0.55);
+    let clipped = 0;
+    const pt = k => {
+      const idx = (b.head - N + k + RING) % RING;
+      let x = tx + b.px[idx] * tw, y = ty + b.py[idx] * th;
+      if (x < tx) { x = tx; clipped++; } else if (x > tx + tw) { x = tx + tw; clipped++; }
+      if (y < ty) { y = ty; clipped++; } else if (y > ty + th) { y = ty + th; clipped++; }
+      return [x, y];
+    };
+    const path = (a, z) => { tc.beginPath(); let q = pt(a); tc.moveTo(q[0], q[1]); for (let k = a + 1; k < z; k++) { q = pt(k); tc.lineTo(q[0], q[1]); } };
+    tc.lineWidth = 0.9 + F * 0.7;
+    tc.strokeStyle = sc; path(0, split + 1); tc.stroke();
+    path(split, N);
+    if (F > 0.8) { tc.strokeStyle = rgba(P.red, 0.18); tc.lineWidth = 5; tc.stroke(); tc.lineWidth = 0.9 + F * 0.7; }
+    tc.strokeStyle = (F > 0.7 && rnd() < 0.05) ? '#fff' : strong; tc.stroke();
+    if (clipped > N * 0.12) b.clip = 1; else b.clip = Math.max(0, b.clip - dt * 2);
+  }
+  ctx.drawImage(traceCv, p.gx, p.ty, traceCv.width / S, traceCv.height / S);
+  for (let i = 0; i < n; i++) {
+    const b = bands[i], bx = p.gx + i * bw;
+    const tx = bx + 3, tw = bw - 6, ty = p.ty, th = p.th;
+    if (b.deadAt) { ctx.save(); ctx.translate(bx + bw / 2, ty + th / 2); ctx.rotate(-Math.PI / 2); txt(ctx, '終了 TERMINATED', 0, -4, fnt(700, 11, F_JP), rgba(P.gray, 0.9), 'center'); ctx.restore(); }
+    if (!b.run || b.deadAt) continue;
+    if (b.clip > 0.3 && F > 0.6) {
+      ctx.fillStyle = rgba(P.red, 0.3 * b.clip); ctx.fillRect(tx, ty, tw, 3); ctx.fillRect(tx, ty + th - 3, tw, 3);
+      ctx.fillStyle = rgba(P.red, 0.95); ctx.fillRect(tx + tw / 2 - 14, ty + 2, 28, 11);
+      txt(ctx, 'CLIP', tx + tw / 2, ty + 11, fnt(800, 10, F_BAR), '#000', 'center');
+    }
+    // stamp: the channel's newest snippet, typed in
+    const st = b.stamp;
+    if (!st) continue;
+    const fs = 8;
+    const cols = Math.max(6, Math.floor((tw - 6) / (fs * 0.6)));
+    if (st.cols !== cols) { st.lines = wrap(st.text, cols, 8); st.cols = cols; }
+    const age = Tnow - st.t0;
+    const typed = Math.floor(age * 140);
+    const a = age < 2.6 ? 1 : 0.62;
+    const lh = 9.5, hgt = st.lines.length * lh + 14;
+    const sy = ty + st.y * (th - hgt);
+    const kc = st.kind === 'tool' ? P.green : st.kind === 'say' ? P.cyan : st.kind === 'task' ? P.orange : P.white;
+    ctx.fillStyle = `rgba(3,5,10,${0.45 + 0.3 * a})`; ctx.fillRect(tx, sy, tw, hgt);
+    ctx.fillStyle = rgba(kc, a); ctx.fillRect(tx, sy, 2, hgt);
+    txt(ctx, (st.kind || '').toUpperCase() + (age < 0.35 ? ' ▮' : ''), tx + 5, sy + 9, fnt(700, 8, F_BAR), rgba(kc, a));
+    ctx.font = fnt(400, fs, F_MONO); ctx.textAlign = 'left'; ctx.textBaseline = 'alphabetic';
+    const txtCol = F > 0.75 ? mix([255, 200, 190], P.red, 0.4) : [255, 224, 186];
+    ctx.fillStyle = rgba(txtCol, a);
+    let left = typed;
+    for (let k = 0; k < st.lines.length && left > 0; k++) {
+      let s = st.lines[k];
+      if (left < s.length) s = s.slice(0, left);
+      if (F > 0.7 && rnd() < F * 0.25 && s.length > 2) { const j = ri(s.length); s = s.slice(0, j) + pick('█▓▒░#') + s.slice(j + 1); }
+      ctx.fillText(s, tx + 4, sy + 19 + k * lh);
+      left -= st.lines[k].length;
+    }
+  }
+  // oscilloscope sweep
+  const sw = p.gx + ((Tnow * 0.21) % 1) * p.gw;
+  for (let k = 0; k < 4; k++) { ctx.fillStyle = rgba(grid, 0.22 - k * 0.05); ctx.fillRect(sw - k * 6, p.gy + p.hdrH, 2, p.gh - p.hdrH); }
+}
+
+function drawTox(dt) {
+  const t = L.tox, bx0 = t.bx0, bw = t.bx1 - t.bx0, NP = L.np || 34, step = bw / NP, pwid = step * 0.62;
+  const elH = (performance.now() - ingestAt) / 36e5;
+  const purity = F < 0.002 ? 99.9999989 : Math.max(0.0000012, 99.9999989 * Math.pow(1 - F, 1.4));
+  txt(ctx, `L.C.L. PURITY : ${purity.toFixed(7)}%`, t.x + t.w - 10, t.y + 38, fnt(700, 14, F_BAR), rgba(P.red, F > 0.8 && rnd() < 0.2 ? 0.4 : 1), 'right');
+  ctx.fillStyle = toxGrad;
+  const spill = [];
+  for (const r of toxRows) {
+    if (!r.w) continue;
+    const pos = fr(r.w.hours + elH);
+    if (r.big) {
+      const jit = Math.sin(Tnow * 7 + r.i * 1.7) * 0.6 + (F > 0.6 ? (rnd() - 0.5) * 2 * F : 0);
+      const lit = clamp(Math.round(pos * NP + jit), 0, NP);
+      ctx.fillStyle = toxGrad;
+      for (let k = 0; k < lit; k++) ctx.fillRect(bx0 + k * step, r.by, pwid, r.bh);
+      if (lit > 0 && Math.sin(Tnow * 9 + r.i) > 0) { ctx.fillStyle = 'rgba(255,255,255,0.55)'; ctx.fillRect(bx0 + (lit - 1) * step, r.by, pwid, r.bh); }
+    } else {
+      ctx.fillStyle = toxGrad;
+      ctx.fillRect(bx0, r.by, Math.min(1, pos) * bw * (0.985 + Math.sin(Tnow * 6 + r.i) * 0.015), r.bh);
+    }
+    if (pos > 1 - 1e-3 || (pos > POS_D && F > 0.35)) spill.push([r, pos]);
+  }
+  // overflow: pills breaking off past DANGER, flowing out over the edge
+  for (const [r, pos] of spill) {
+    const over = clamp((pos - POS_D) / (1 - POS_D), 0, 2);
+    const cnt = Math.floor(1 + over * 4 + F * F * 22 * (r.big ? 1 : 0.6));
+    const flow = (Tnow * (40 + 120 * F)) % step;
+    for (let k = 0; k < cnt; k++) {
+      const x = t.bx1 + k * step + flow;
+      const a = (1 - 0.7 * k / (cnt + 1)) * (0.6 + 0.4 * Math.sin(Tnow * 12 + k));
+      ctx.fillStyle = rgba(k % 3 ? P.red : [255, 190, 170], a);
+      const jy = F > 0.7 ? (rnd() - 0.5) * 4 * F : 0;
+      ctx.fillRect(x, r.by + jy, r.big ? pwid : step * 0.8, r.bh);
+    }
+  }
+  ctx.font = fnt(900, 12, F_DOTO); ctx.textAlign = 'right'; ctx.textBaseline = 'alphabetic';
+  for (const r of toxRows) {
+    if (!r.big) continue;
+    if (!r.w) { const k = Math.floor((Tnow * 9 + r.i * 5) % (NP + 8)); if (k < NP) { ctx.fillStyle = rgba(P.green, 0.5); ctx.fillRect(bx0 + k * step, r.by, pwid, r.bh); } continue; }
+    const s = `${(r.w.hours + elH).toFixed(1)}H`, w = ctx.measureText(s).width;
+    ctx.fillStyle = 'rgba(0,0,0,0.85)'; ctx.fillRect(t.x + t.w - 10 - w - 3, r.by + 4, w + 6, 16);
+    ctx.fillStyle = rgba(P.red); ctx.fillText(s, t.x + t.w - 10, r.by + 17);
+  }
+  if (!VM.waiting.length) {
+    const a = 0.6 + 0.4 * Math.sin(Tnow * 2);
+    txt(ctx, 'ALL SUBJECTS NOMINAL', t.x + t.w / 2, t.ry1 - 40, fnt(800, 22, F_BAR, true), rgba(P.green, a), 'center');
+  }
+}
+
+function drawCountdown() {
+  const r = L.cd;
+  const el = (performance.now() - ingestAt) / 1000;
+  const tot = VM.hours * 3600 + VM.count * el;
+  const h = Math.floor(tot / 3600), m = Math.floor(tot / 60) % 60, s = Math.floor(tot) % 60;
+  const str = `${pad(h, 4)}:${pad(m, 2)}:${pad(s, 2)}`;
+  if (F > 0.7 && rnd() < (F - 0.7) * 0.35) { ctx.fillStyle = rgba(P.dred, 0.7); ctx.fillRect(r.x, r.y + 33, r.w, r.h - 56); }
+  const fs = L.cdFs || 80;
+  ctx.font = fnt(900, fs, F_DOTO); ctx.textAlign = 'left'; ctx.textBaseline = 'alphabetic';
+  ctx.fillStyle = F > 0.7 && rnd() < 0.08 ? rgba(P.red) : 'rgba(0,0,0,0.92)';
+  ctx.fillText(str, r.x + 14, r.y + 36 + fs * 0.8);
+  // STOP / SLOW / NORMAL / RACING lamps
+  const lit = F > 0.75 ? 0 : F > 0.5 ? 1 : VM.runs10 > 12 ? 3 : 2;
+  const names = ['STOP', 'SLOW', 'NORMAL', 'RACING'];
+  const lw = 42, ly = r.y + r.h - 19, lx0 = r.x + r.w - 4 * (lw + 3) - 6;
+  ctx.font = fnt(800, 10, F_BAR); ctx.textAlign = 'center';
+  for (let i = 0; i < 4; i++) {
+    const x = lx0 + i * (lw + 3), on = i === lit && (i !== 0 || Math.sin(Tnow * 10) > -0.3);
+    ctx.fillStyle = on ? (i === 0 ? rgba(P.red) : i === 1 ? '#000' : rgba(P.green)) : 'rgba(0,0,0,0.25)';
+    ctx.fillRect(x, ly, lw, 14);
+    ctx.fillStyle = on ? (i === 1 ? rgba(P.amber) : '#000') : 'rgba(0,0,0,0.55)';
+    ctx.fillText(names[i], x + lw / 2, ly + 11);
+  }
+}
+
+function drawReadouts(dt) {
+  const hot = theme(F).hot;
+  // sync ratio
+  let r = L.ro[0];
+  const sc = VM.sync > 80 ? P.green : VM.sync > 60 ? P.amber : P.red;
+  txt(ctx, `${VM.sync.toFixed(1)}%`, r.x + r.w / 2, r.y + 78, fnt(900, 42, F_DOTO), rgba(sc, VM.sync < 60 && Math.sin(Tnow * 6) < -0.6 ? 0.45 : 1), 'center');
+  const segs = 24, sw = (r.w - 40) / segs, lit = Math.round(VM.sync / 100 * segs);
+  for (let k = 0; k < segs; k++) { ctx.fillStyle = k < lit ? rgba(sc, 0.9) : 'rgba(120,126,140,0.18)'; ctx.fillRect(r.x + 20 + k * sw, r.y + 92, sw - 2, 14); }
+  ctx.fillStyle = 'rgba(255,255,255,0.6)'; ctx.fillRect(r.x + 20 + (lit + Math.sin(Tnow * 5) * 0.5) * sw, r.y + 90, 1.2, 18);
+  // runs
+  r = L.ro[1];
+  txt(ctx, pad(VM.runs10, 2), r.x + r.w / 2, r.y + 80, fnt(900, 50, F_DOTO), rgba(hot), 'center');
+  const bx = r.x + 20 + ((Tnow * 0.5) % 1) * (r.w - 40);
+  ctx.fillStyle = rgba(P.green, 0.9); ctx.fillRect(bx, r.y + r.h - 43, 1.5, 22);
+  // spend
+  r = L.ro[2];
+  const el = (performance.now() - ingestAt) / 1000;
+  const target = VM.spend + VM.spendRate * el;
+  spendShown = override == null ? Math.max(spendShown, target) : target;
+  const s = '$' + spendShown.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+  ctx.font = fnt(900, 40, F_DOTO);
+  const fsz = Math.min(40, 40 * (r.w - 36) / Math.max(1, ctx.measureText(s).width));
+  txt(ctx, s, r.x + r.w / 2, r.y + 78, fnt(900, fsz, F_DOTO), rgba(P.amber), 'center');
+  const burn = (Tnow * 0.8) % 1;
+  ctx.fillStyle = 'rgba(120,126,140,0.18)'; ctx.fillRect(r.x + 20, r.y + 94, r.w - 40, 8);
+  ctx.fillStyle = rgba(P.amber, 0.85); ctx.fillRect(r.x + 20, r.y + 94, (r.w - 40) * burn, 8);
+}
+
+function drawStrip() {
+  const s = L.strip;
+  const blink = Math.sin(Tnow * (4 + F * 10)) > 0;
+  ctx.font = fnt(700, 13, F_BAR); ctx.textBaseline = 'alphabetic';
+  (L.tags || []).forEach((t, i) => {
+    const hotTag = i === 0 && F > 0.3;
+    ctx.fillStyle = hotTag && blink ? rgba(P.red) : 'rgba(40,0,0,0.6)'; ctx.fillRect(t.x, s.y + 3, t.w, 19);
+    ctx.strokeStyle = rgba(P.red); ctx.lineWidth = 1; ctx.strokeRect(t.x + 0.5, s.y + 3.5, t.w - 1, 18);
+    ctx.textAlign = 'left'; ctx.fillStyle = hotTag && blink ? '#000' : rgba(P.red); ctx.fillText(t.label, t.x + 5, s.y + 17);
+    ctx.textAlign = 'right'; ctx.font = fnt(900, 12, F_DOTO); ctx.fillText(String(t.n), t.x + t.w - 4, s.y + 17); ctx.font = fnt(700, 13, F_BAR);
+  });
+  const runs = VM.runs, bw = 4.2;
+  runs.forEach((r, i) => {
+    const x = s.x + s.w - (i + 1) * bw;
+    const col = r.st === 'running' ? (Math.sin(Tnow * 8 + i) > 0 ? P.orange : P.amber) : r.st === 'finished' ? P.green : r.st === 'failed' || r.st === 'error' ? P.red : P.gray;
+    const h = 5 + Math.min(17, Math.log2(1 + r.cost * 4) * 3.4);
+    ctx.fillStyle = rgba(col, r.st === 'running' ? 1 : 0.75); ctx.fillRect(x, s.y + 22 - h, bw - 1.4, h);
+  });
+}
+
+function drawWall() {
+  if (!tiles.length || !L.tileGeom) return;
+  const ti = F < 0.4 ? 0 : F < 0.78 ? 1 : 2;
+  const A = atlas, aw = A.tw, ah = A.th;
+  for (const t of tiles) {
+    const x = t.x + 1, y = t.y + 10, w = t.w2 - 2, h = t.h2 - 11;
+    if (t.lost) {
+      ctx.drawImage(noiseCv, ri(120), ri(120), 70, 70, x, y, w, h);
+      ctx.fillStyle = 'rgba(0,0,0,0.45)'; ctx.fillRect(x, y, w, h);
+      const lc = ti === 2 ? P.red : P.orange;
+      ctx.strokeStyle = rgba(lc, 0.95); ctx.lineWidth = 1; ctx.strokeRect(x + 3.5, y + h / 2 - 7.5, w - 7, 13);
+      txt(ctx, 'SIGNAL LOST', x + w / 2, y + h / 2 + 2.5, fnt(800, 8, F_BAR), rgba(lc), 'center');
+      continue;
+    }
+    ctx.globalAlpha = 0.55 + 0.45 * t.heat;
+    ctx.drawImage(A, t.thumb * aw, ti * ah, aw, ah, x, y, w, h);
+    ctx.globalAlpha = 1;
+    t.roll = (t.roll + 0.013) % 1;
+    ctx.fillStyle = 'rgba(255,255,255,0.08)'; ctx.fillRect(x, y + t.roll * h, w, 2);
+    if (t.heat > 0.02) {
+      const oc = /dropped|screened/.test(t.outcome) ? P.red : t.outcome === 'created_task' ? P.cyan : t.outcome === 'deferred' ? P.amber : P.green;
+      ctx.strokeStyle = rgba(oc, t.heat); ctx.lineWidth = 1.5; ctx.strokeRect(t.x + 0.75, t.y + 0.75, t.w2 - 1.5, t.h2 - 1.5);
+      if (t.heat > 0.35) {
+        ctx.font = fnt(800, 8.5, F_BAR);
+        const s = t.kind, sw = Math.min(ctx.measureText(s).width + 4, w + 14);
+        ctx.fillStyle = rgba([0, 0, 0], 0.8 * t.heat); ctx.fillRect(x + w / 2 - sw / 2, y + h / 2 - 6, sw, 11);
+        ctx.fillStyle = rgba(oc, t.heat); ctx.textAlign = 'center'; ctx.textBaseline = 'alphabetic';
+        ctx.fillText(s, x + w / 2, y + h / 2 + 2.5, w + 12);
+      }
+    }
+  }
+}
+
+// ---------------------------------------------------------------- frustration overlays
+const overlays = [];
+let megaAcc = 0, warnAcc = 0;
+function megaText() {
+  const top = VM.ppl[0];
+  const opts = ['WAITING ON HUMANS', 'WAITING ON HUMANS', 'LOST', '精神汚染', 'EMERGENCY', 'COLLAPSE', 'ロスト'];
+  if (top) opts.push(`${String(top[0]).toUpperCase()} ×${top[1]}`, `${Math.round(VM.hours)}H WAITED`);
+  if (F > 0.95) opts.push('精神崩壊', 'TOTAL BREAKDOWN');
+  return pick(opts);
+}
+function spawnOverlays(dt) {
+  if (!VM) return;
+  megaAcc += dt * (F < 0.38 ? 0 : (F - 0.38) * 1.1);
+  warnAcc += dt * (F < 0.22 ? 0 : (F - 0.22) * 2.4);
+  const megas = overlays.filter(o => o.type === 'mega').length;
+  if (F > 0.88 && megas === 0) megaAcc = 1;
+  if (megaAcc >= 1) {
+    megaAcc = 0;
+    overlays.push({ type: 'mega', text: megaText(), x: VW * (0.22 + rnd() * 0.56), y: VH * (0.25 + rnd() * 0.5),
+      size: 110 + rnd() * 120 + F * 90, rot: -0.08 - rnd() * 0.16, t0: Tnow, life: 1.4 + rnd() * 1.4 });
+  }
+  if (warnAcc >= 1 && overlays.length < 4 + F * 9) {
+    warnAcc = 0;
+    const w = VM.waiting.length ? pick(VM.waiting.slice(0, 12)) : null;
+    const lb = liveBands(); const b = lb.length ? pick(lb) : null;
+    const o = { type: 'warn', x: L.x0 + rnd() * (L.iw - 260), y: 70 + rnd() * (VH - 180), t0: Tnow, life: 1.1 + rnd() * 1.2,
+      sub: w ? `SUBJECT #${w.id} · ${String(w.on).toUpperCase()} · ${Math.round(w.hours)}H` : 'SUBJECT UNKNOWN',
+      pilot: b ? `${agJ(b.run.agent)[1]} ${b.run.id}` : 'FLEET-01' };
+    overlays.push(o);
+    // frustration brings its own: some contamination warnings land with a reticle
+    if (rnd() < 0.12) fireAlert(o.x + 130, o.y + 32, 0.8);
+  }
+  for (let i = overlays.length - 1; i >= 0; i--) if (Tnow - overlays[i].t0 > overlays[i].life) overlays.splice(i, 1);
+}
+function drawHexBand(x, w, a, rot) {
+  ctx.save(); ctx.globalAlpha = a;
+  ctx.translate(VW / 2, VH / 2); ctx.rotate(rot); ctx.translate(-VW / 2, -VH / 2);
+  ctx.fillStyle = hexPat; ctx.fillRect(x, -VH, w, VH * 3);
+  ctx.fillStyle = 'rgba(0,0,0,0.9)'; ctx.fillRect(x - 6, -VH, 6, VH * 3); ctx.fillRect(x + w, -VH, 6, VH * 3);
+  ctx.restore();
+}
+function drawMega(o) {
+  const age = Tnow - o.t0, k = age / o.life;
+  let a = k < 0.08 ? k / 0.08 : k > 0.82 ? (1 - k) / 0.18 : 1;
+  if (rnd() < 0.12 + F * 0.15) a *= 0.35;
+  ctx.save(); ctx.globalAlpha = clamp(a) * (0.75 + 0.25 * F);
+  ctx.font = fnt(800, o.size, F_BAR, true); ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+  const w = ctx.measureText(o.text).width;
+  const hh = o.size * 0.86, pad2 = o.size * 0.18, full = w + 2 * pad2 + hh;
+  const sc = Math.min(1, VW * 0.9 / full), half = full * sc / 2;
+  const cx = half * 2 < VW ? clamp(o.x, half + 8, VW - half - 8) : VW / 2;
+  ctx.translate(cx + (rnd() - 0.5) * 6 * F, o.y); ctx.rotate(o.rot); ctx.scale(sc, sc);
+  ctx.fillStyle = 'rgba(6,0,1,0.86)'; ctx.fillRect(-w / 2 - pad2 - hh * 0.5, -hh / 2, w + 2 * pad2 + hh, hh);
+  ctx.strokeStyle = rgba(P.red); ctx.lineWidth = o.size * 0.035; ctx.strokeRect(-w / 2 - pad2 - hh * 0.5, -hh / 2, w + 2 * pad2 + hh, hh);
+  // hazard stripes on both ends
+  for (const side of [-1, 1]) {
+    const sx = side < 0 ? -w / 2 - pad2 - hh * 0.5 : w / 2 + pad2;
+    ctx.save(); ctx.beginPath(); ctx.rect(sx, -hh / 2, hh * 0.5, hh); ctx.clip();
+    ctx.fillStyle = rgba(P.red, 0.9);
+    for (let yy = -hh; yy < hh; yy += hh * 0.22) { ctx.beginPath(); ctx.moveTo(sx, yy); ctx.lineTo(sx + hh * 0.5, yy - hh * 0.25); ctx.lineTo(sx + hh * 0.5, yy - hh * 0.14); ctx.lineTo(sx, yy + hh * 0.11); ctx.closePath(); ctx.fill(); }
+    ctx.restore();
+  }
+  ctx.fillStyle = rgba(P.red); ctx.fillText(o.text, 0, hh * 0.04);
+  ctx.font = fnt(700, Math.max(12, o.size * 0.11), F_BAR, true);
+  ctx.fillText('PRESENT WHEREABOUTS OF HUMANS UNKNOWN', 0, hh / 2 + o.size * 0.12);
+  ctx.restore();
+}
+function drawWarn(o) {
+  const age = Tnow - o.t0;
+  if (age < 0.4 && Math.floor(age * 16) % 2) return;
+  const w = 268, h = 82, x = o.x + (F > 0.8 ? (rnd() - 0.5) * 4 : 0), y = o.y;
+  ctx.fillStyle = 'rgba(8,0,0,0.9)'; ctx.fillRect(x, y, w, h);
+  ctx.strokeStyle = rgba(P.red); ctx.lineWidth = 2; ctx.strokeRect(x + 1, y + 1, w - 2, h - 2);
+  ctx.fillStyle = rgba(P.red); ctx.fillRect(x, y, w, 18);
+  ctx.textBaseline = 'alphabetic';
+  jp(ctx, '警告', 'WARNING · 精神汚染警報', x + 6, y + 14.5, 13, '#000', 'rgba(0,0,0,0.75)');
+  txt(ctx, '精神汚染', x + 8, y + 50, fnt(800, 28, F_JP), rgba(P.red));
+  txt(ctx, 'MENTAL', x + 130, y + 36, fnt(800, 15, F_BAR, true), rgba(P.red));
+  txt(ctx, 'CONTAMINATION', x + 130, y + 51, fnt(800, 15, F_BAR, true), rgba(P.red));
+  txt(ctx, o.sub, x + 8, y + 66, fnt(600, 10, F_BAR), rgba(P.amber));
+  txt(ctx, `PILOT ${o.pilot}`, x + 8, y + 77, fnt(600, 9, F_BAR), rgba(P.gray));
+}
+function drawOverlays() {
+  // EMERGENCY hex tiling sweeping across
+  if (F > 0.45) {
+    const a = smooth(F, 0.45, 0.85) * 0.85;
+    const per = 9 - 4 * F, ph = (Tnow / per) % 1;
+    drawHexBand(-500 + ph * (VW + 1000), 120 + 90 * F, a, -0.38);
+    if (F > 0.85) drawHexBand(-500 + ((ph + 0.5) % 1) * (VW + 1000), 90, a * 0.75, -0.38);
+  }
+  if (F > 0.97) {
+    ctx.save(); ctx.translate(VW / 2, VH * 0.6 + (rnd() - 0.5) * 4); ctx.rotate(-0.06);
+    const bh = 74, bw2 = VW * 1.3;
+    ctx.fillStyle = 'rgba(0,0,0,0.92)'; ctx.fillRect(-bw2 / 2, -bh / 2, bw2, bh);
+    ctx.fillStyle = rgba(P.red); ctx.fillRect(-bw2 / 2, -bh / 2, bw2, 4); ctx.fillRect(-bw2 / 2, bh / 2 - 4, bw2, 4);
+    const msg = '精神崩壊  TOTAL BREAKDOWN · SUBJECT UNRESPONSIVE · WAITING ON HUMANS ·  ';
+    ctx.font = fnt(800, 44, F_BAR, true); ctx.textAlign = 'left'; ctx.textBaseline = 'middle';
+    const mw = ctx.measureText(msg).width, off = (Tnow * 160) % mw;
+    ctx.fillStyle = Math.sin(Tnow * 14) > -0.4 ? rgba(P.red) : '#fff';
+    for (let x = -bw2 / 2 - off; x < bw2 / 2; x += mw) ctx.fillText(msg, x, 3);
+    ctx.restore();
+  }
+  for (const o of overlays) if (o.type === 'warn') drawWarn(o);
+  for (const o of overlays) if (o.type === 'mega') drawMega(o);
+}
+function postFX() {
+  if (F > 0.25) { ctx.globalAlpha = smooth(F, 0.25, 1) * (0.34 + 0.14 * Math.sin(Tnow * 4)); ctx.fillStyle = vig; ctx.fillRect(0, 0, VW, VH); ctx.globalAlpha = 1; }
+  ctx.setTransform(1, 0, 0, 1, 0, 0);
+  if (F > 0.4 && rnd() < F * 0.55) {
+    const n = 1 + ri(1 + F * 5);
+    for (let i = 0; i < n; i++) {
+      const sy = ri(cv.height), h = Math.max(2, ri(36 * dpr * F)), dx = (rnd() - 0.5) * 140 * F * dpr;
+      ctx.drawImage(cv, 0, sy, cv.width, h, dx, sy, cv.width, h);
+    }
+  }
+  if (F > 0.5 && rnd() < (F - 0.5) * 0.14) { ctx.fillStyle = 'rgba(0,0,0,0.45)'; ctx.fillRect(0, 0, cv.width, cv.height); }
+  if (F > 0.88 && rnd() < 0.03) { ctx.globalCompositeOperation = 'difference'; ctx.fillStyle = '#fff'; ctx.fillRect(0, 0, cv.width, cv.height); ctx.globalCompositeOperation = 'source-over'; }
+}
+function drawHUD() {
+  ctx.setTransform(S, 0, 0, S, 0, 0);
+  const d = L.dial; if (!d) return;
+  const live = override == null;
+  ctx.fillStyle = '#05070c'; ctx.fillRect(d.x + 1, d.y + 1, d.w - 2, d.h - 2);
+  txt(ctx, live ? (usingSample ? 'SAMPLE · L' : 'LIVE · L') : 'OVERRIDE', d.x + 6, d.y + 13, fnt(700, 10, F_BAR), live ? rgba(P.green) : rgba(P.amber));
+  txt(ctx, `F ${F.toFixed(3)}`, d.x + d.w - 6, d.y + 13, fnt(400, 14, F_VT), rgba(P.gray), 'right');
+  const lvl = live ? fT * 9 : override;
+  for (let i = 0; i < 10; i++) {
+    const on = i <= Math.round(lvl);
+    const col = mix(P.green, P.red, i / 9);
+    ctx.fillStyle = on ? rgba(col) : 'rgba(120,126,140,0.2)';
+    ctx.fillRect(d.x + 6 + i * 14.6, d.y + 19, 12, 12);
+    ctx.fillStyle = on ? '#000' : 'rgba(160,170,180,0.6)';
+    txt(ctx, String(i), d.x + 12 + i * 14.6, d.y + 29, fnt(700, 9, F_BAR), on ? '#000' : 'rgba(160,170,180,0.6)', 'center');
+  }
+  txt(ctx, '0–9 DIAL · L LIVE · ESC EXIT', d.x + 6, d.y + 46, fnt(600, 9, F_BAR), rgba(P.gray, 0.8));
+  // header lamps that are alarms blink
+  for (const l of L.lamps || []) if (l.alarm && Math.sin(Tnow * (3 + F * 9)) > 0.2) { ctx.fillStyle = rgba(l.col, 0.22); ctx.fillRect(l.x + 1, l.y + 1, l.w - 1, 49); }
+  if (VM && VM.paused) txt(ctx, '一時停止 FLEET PAUSED', L.x0 + L.iw / 2, VH / 2, fnt(800, 40, F_JP), rgba(P.amber, 0.85), 'center', 'middle');
+}
+
+function drawBoot() {
+  ctx.setTransform(1, 0, 0, 1, 0, 0); ctx.fillStyle = '#04060c'; ctx.fillRect(0, 0, cv.width, cv.height);
+  ctx.setTransform(S, 0, 0, S, 0, 0);
+  const cx = VW / 2, cy = VH / 2;
+  ctx.strokeStyle = rgba(P.orange, 0.85); ctx.lineWidth = 1.2; ctx.beginPath();
+  for (let i = 0; i < 260; i++) { const a = Tnow * 9 + i * 0.37; const x = cx + Math.cos(a) * (40 + 30 * Math.sin(i * 0.05 + Tnow)), y = cy - 40 + Math.sin(a * 1.07) * (60 + 50 * Math.sin(i * 0.031)); i ? ctx.lineTo(x, y) : ctx.moveTo(x, y); }
+  ctx.stroke();
+  txt(ctx, '接続中', cx, cy + 92, fnt(800, 54, F_JP), rgba(P.orange), 'center');
+  txt(ctx, 'LINKING PSYCHOGRAPH TO FLEET-01' + '.'.repeat(1 + Math.floor(Tnow * 3) % 3), cx, cy + 118, fnt(700, 16, F_BAR), rgba(P.gray), 'center');
+  txt(ctx, "THIS IS WHAT AN AI'S BRAIN LOOKS LIKE", cx, cy - 150, fnt(800, 30, F_BAR, true), rgba(P.orange), 'center');
+}
+
+// ---------------------------------------------------------------- loop
+let lastTs = 0;
+function simulate(dt) {
+  const now = performance.now();
+  while (snipQ.length && snipQ[0].rel <= now) emitSnippet(snipQ.shift().s);
+  while (evQ.length && evQ[0].rel <= now) { const e = evQ.shift().e; const t = tileBy.get(e.source); if (t) { fireTile(t, e.kind, e.outcome); if (problemEvent(e)) fireAlert(t.x + t.w2 / 2, t.y + t.h2 / 2, 0.7); } }
+  while (alertQ.length && alertQ[0].at <= now) fireQueued(alertQ.shift());
+  const nLive = liveBands().length;
+  snipAcc += dt * clamp(nLive * 0.3, 0.6, 7) * (snipQ.length ? 0.5 : 1);
+  while (snipAcc >= 1) { snipAcc -= 1; recycleSnippet(); }
+  evAcc += dt * (2 + (VM ? VM.runs10 : 6) / 4);
+  while (evAcc >= 1) { evAcc -= 1; simEvent(); }
+  for (const b of bands) b.step(dt);
+  for (const t of tiles) t.heat = Math.max(0, t.heat - dt * 1.3);
+  lostTimer -= dt; if (lostTimer <= 0) { lostTimer = 2.5; updateLost(); }
+  spawnOverlays(dt);
+}
+function frame(ts) {
+  requestAnimationFrame(frame);
+  if (document.hidden) { lastTs = ts; return; }
+  if (ts - lastTs < 1000 / 31) return;
+  const dt = Math.min(0.1, (ts - lastTs) / 1000); lastTs = ts; Tnow = ts / 1000;
+  try {
+    F += (fT - F) * Math.min(1, dt * 2.5);
+    if (Math.abs(F - fT) < 0.002) F = fT;
+    if (!VM) { drawBoot(); return; }
+    if (chromeDirty || Math.abs(F - chromeF) > 0.03) buildChrome();
+    const bucket = F < 0.4 ? 0 : F < 0.75 ? 1 : 2;
+    if (bucket !== stripBucket) buildStrips();
+    simulate(dt);
+    // shake
+    let sx = 0, sy = 0;
+    const sh = Math.max(0, F - 0.5) * 2;
+    if (sh > 0) { const amp = sh * sh * 7 * (rnd() < 0.06 ? 3 : 1); sx = (rnd() - 0.5) * amp * S; sy = (rnd() - 0.5) * amp * S; }
+    ctx.setTransform(1, 0, 0, 1, 0, 0);
+    ctx.fillStyle = '#04060c'; ctx.fillRect(0, 0, cv.width, cv.height);
+    ctx.drawImage(chromeCv, sx, sy);
+    ctx.setTransform(S, 0, 0, S, sx, sy);
+    if (F > 0.7) { ctx.globalAlpha = smooth(F, 0.7, 1) * 0.12; ctx.fillStyle = hexPat; ctx.save(); ctx.translate(VW / 2, VH / 2); ctx.rotate(-0.38); ctx.fillRect(-VW, -VW, VW * 2, VW * 2); ctx.restore(); ctx.globalAlpha = 1; }
+    drawCodeWalls(dt);
+    drawBands(dt);
+    drawTox(dt);
+    drawCountdown();
+    drawReadouts(dt);
+    drawStrip();
+    drawWall();
+    drawOverlays();
+    postFX();
+    drawHUD();
+  } catch (e) { showErr(e); }
+}
+
+// ---------------------------------------------------------------- new-problem alerts
+// The reticle lands on whatever just went wrong, in real data only: a task newly stuck on a person (on its
+// toxicity bar), a run that ended badly (on the psychograph), an alert from a monitoring source (on its feed
+// tile, as the event replays). Every burst is turned anywhere on the circle, maybe mirrored, drifting a little
+// as it plays, and red once frustration is high.
+const alertsEl = document.getElementById('alerts');
+const RETICLE = 'assets/reticle.gif';
+new Image().src = RETICLE;
+const alertQ = [];
+let seenWaiting = null, seenRuns = null;
+const OK_RUN = /^(running|finished|done|completed?|succeeded|success|ok)$/i;
+const ALERT_GROUPS = new Set(['sentry', 'grafana', 'monitor', 'security']);
+const groupOf = src => (tileBy.get(src) || {}).group || String(src || '').split(':')[0];
+const problemEvent = e => /alert|incident|error|fail|crash|outage|regress/i.test(e.kind || '') || (ALERT_GROUPS.has(groupOf(e.source)) && e.outcome === 'created_task');
+function spotProblems(d) {
+  if (usingSample) return;
+  const runKey = r => r.agent + '@' + r.startedAt;
+  const runs = new Map((d.recentRuns || []).map(r => [runKey(r), r.status || '']));
+  if (seenWaiting) {
+    const now = performance.now();
+    (d.waiting || []).filter(w => !seenWaiting.has(w.id)).slice(0, 4).forEach((w, i) => alertQ.push({ at: now + 700 + i * 1800, kind: 'wait', id: w.id }));
+    (d.recentRuns || []).filter(r => r.status && !OK_RUN.test(r.status) && OK_RUN.test(seenRuns.get(runKey(r)) || 'ok')).slice(0, 3)
+      .forEach((r, i) => alertQ.push({ at: now + 1300 + i * 2100, kind: 'run' }));
+    alertQ.sort((a, b) => a.at - b.at);
+  }
+  seenWaiting = new Set((d.waiting || []).map(w => w.id)); seenRuns = runs;
+}
+function fireQueued(q) {
+  if (q.kind === 'wait') {
+    const t = L.tox, r = toxRows.find(x => x.w && x.w.id === q.id);
+    fireAlert(t.bx0 + (t.bx1 - t.bx0) * (0.25 + rnd() * 0.5), r ? r.y + r.h / 2 : t.y + t.h / 2, 1);
+  } else {
+    const p = L.psy; fireAlert(p.gx + rnd() * p.gw, p.ty + p.th * (0.3 + rnd() * 0.4), 1.15);
+  }
+}
+function fireAlert(vx, vy, scale) {
+  if (document.hidden || alertsEl.childElementCount >= 5) return;
+  const k = S / dpr, s = 300 * k * (1.1 + rnd() * 0.9) * scale, img = new Image();
+  img.src = RETICLE; if (F > 0.55) img.className = 'red';
+  const rot = rnd() * 360, spin = (rnd() < 0.5 ? -1 : 1) * (6 + rnd() * 14);
+  const fx = rnd() < 0.5 ? -1 : 1, fy = rnd() < 0.5 ? -1 : 1;
+  const pose = r => `rotate(${r.toFixed(1)}deg) scale(${fx},${fy})`;
+  Object.assign(img.style, { width: s + 'px', height: s + 'px', left: (vx * k - s / 2) + 'px', top: (vy * k - s / 2) + 'px' });
+  alertsEl.appendChild(img);
+  img.animate([{ opacity: 0, transform: pose(rot) }, { opacity: 1, offset: 0.06 }, { opacity: 1, offset: 0.78 }, { opacity: 0, transform: pose(rot + spin) }],
+    { duration: 1400, easing: 'linear' }).onfinish = () => img.remove();
+}
+
+// ---------------------------------------------------------------- input
+window.addEventListener('keydown', e => {
+  if (e.key === 'Escape') { leave(); return; }
+  if (/^[0-9]$/.test(e.key)) { override = +e.key; rebuildVM(); return; }
+  if (e.key === 'l' || e.key === 'L') { override = null; rebuildVM(); }
+});
+window.addEventListener('click', leave);
+window.addEventListener('resize', () => { layout(); });
+
+layout();
+Promise.all(['900 40px Doto', '700 40px Doto', 'italic 800 40px "Barlow Condensed"', '700 20px "Barlow Condensed"', '600 12px "Barlow Condensed"',
+  '500 12px "Barlow Condensed"', '400 10px "JetBrains Mono"', '400 14px VT323'].map(f => document.fonts.load(f).catch(() => null)))
+  .then(() => { buildStatic(); chromeDirty = true; stripBucket = -1; });
+poll();
+setInterval(poll, 10000);
+requestAnimationFrame(frame);
+})();
+</script>
+</body>
+</html>

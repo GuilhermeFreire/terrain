@@ -1,0 +1,711 @@
+// Antigravity (`agy`) engine adapter for Terrain.
+// Discovers both plain `agy` sessions (via presence locks + conversation_summaries.db)
+// and `cui --engine agy` sessions, tails transcript.jsonl, handles statusLine JSON,
+// and processes Antigravity hooks (SessionStart, PreInvocation, Stop).
+import fs from 'node:fs';
+import path from 'node:path';
+import { execFile } from 'node:child_process';
+import {
+  HOME, alive, hms, clip, tail, trimInput, CONSOLE_CONTEXT,
+} from './base.mjs';
+
+const AGY_DIR = path.join(HOME, '.gemini', 'antigravity-cli');
+const PRESENCE_DIR = path.join(AGY_DIR, 'presence');
+const BRAIN_DIR = path.join(AGY_DIR, 'brain');
+const ANNOT_DIR = path.join(AGY_DIR, 'annotations');
+const SUMMARIES_DB = path.join(AGY_DIR, 'conversation_summaries.db');
+const SETTINGS_PATH = path.join(AGY_DIR, 'settings.json');
+const CHILD_ENV = /^(ANTIGRAVITY_CONVERSATION_ID|ANTIGRAVITY_PROJECT_ID|CUI_WRAPPER_PID|CUI_ENGINE|CUI_LOGICAL_ID)$/;
+
+const MODE_TO_CLI = { acceptEdits: 'accept-edits', plan: 'plan', auto: 'auto' };
+const MODE_FROM_CLI = { 'accept-edits': 'acceptEdits', acceptEdits: 'acceptEdits', plan: 'plan', auto: 'auto', default: 'default' };
+
+const FILE_TOOLS = {
+  read_file: 'read', view_file: 'read', view_file_outline: 'read', view_code_item: 'read',
+  edit_file: 'edit', replace_file_content: 'edit', multi_replace_file_content: 'edit',
+  write_file: 'write', write_to_file: 'write',
+  grep_search: 'grep', find_by_name: 'grep', list_dir: 'grep',
+};
+
+function toolKind(name) {
+  if (name === 'read_file' || name === 'view_file' || name === 'view_file_outline' || name === 'view_code_item') return 'read';
+  if (name === 'grep_search' || name === 'find_by_name' || name === 'list_dir') return 'grep';
+  if (name === 'edit_file' || name === 'replace_file_content' || name === 'multi_replace_file_content') return 'edit';
+  if (name === 'write_file' || name === 'write_to_file') return 'write';
+  if (name === 'run_command' || name === 'command_status' || name === 'send_command_input') return 'bash';
+  if (name === 'invoke_subagent' || name === 'swarm' || name === 'run_workflow') return 'agent';
+  return 'other';
+}
+
+function prettyModel(id) {
+  if (!id) return '—';
+  const s = String(id);
+  // Already human-readable (e.g. "Gemini 4 Neon (High)")
+  if (/[A-Z]/.test(s) && s.includes(' ')) return s;
+  const m = s.match(/^gemini-(\d+(?:\.\d+)?)-([a-z0-9-]+?)(?:-(low|medium|high|xhigh|max))?$/i);
+  if (m) {
+    const name = m[2].split('-').map(w => w ? w[0].toUpperCase() + w.slice(1) : '').join(' ');
+    const eff = m[3] ? ` (${m[3][0].toUpperCase() + m[3].slice(1)})` : '';
+    return `Gemini ${m[1]} ${name}${eff}`;
+  }
+  return s;
+}
+
+// Antigravity's transcript.jsonl sometimes JSON-encodes string values inside tool_calls.args
+function unwrapArg(v) {
+  if (typeof v !== 'string') return v;
+  if ((v.startsWith('"') && v.endsWith('"')) || (v.startsWith('[') && v.endsWith(']')) || (v.startsWith('{') && v.endsWith('}'))) {
+    try { return JSON.parse(v); } catch {}
+  }
+  return v;
+}
+
+function unwrapArgs(args) {
+  const out = {};
+  for (const [k, v] of Object.entries(args || {})) out[k] = unwrapArg(v);
+  return out;
+}
+
+function extractUserRequest(content) {
+  const s = String(content || '');
+  const m = s.match(/<USER_REQUEST>\s*([\s\S]*?)\s*<\/USER_REQUEST>/);
+  if (m) return m[1].trim();
+  // Strip metadata blocks if present without USER_REQUEST wrapper
+  return s.replace(/<(?:ADDITIONAL_METADATA|USER_SETTINGS_CHANGE|SYSTEM_NOTIFICATION)>[\s\S]*?<\/(?:ADDITIONAL_METADATA|USER_SETTINGS_CHANGE|SYSTEM_NOTIFICATION)>/g, '').trim();
+}
+
+function preferFullTranscript(p) {
+  if (!p) return null;
+  if (p.endsWith(path.sep + 'transcript.jsonl')) {
+    const full = p.slice(0, -'transcript.jsonl'.length) + 'transcript_full.jsonl';
+    if (fs.existsSync(full)) return full;
+  }
+  return p;
+}
+
+function switchTranscript(s, tp) {
+  if (!tp || tp === s.file) return;
+  const hadData = s.offset > 0 || s.events.length > 0;
+  s.file = tp;
+  if (hadData) {
+    s.offset = 0;
+    s.partial = '';
+    s.events = [];
+    s.toolIdx.clear();
+    s._agyOpenTools = [];
+    s.changedFrom = 0;
+    s.rev++;
+  }
+}
+
+function readAnnotationTitle(convId) {
+  if (!convId) return null;
+  try {
+    const txt = fs.readFileSync(path.join(ANNOT_DIR, convId + '.pbtxt'), 'utf8');
+    const m = txt.match(/title\s*:\s*"((?:[^"\\]|\\.)*)"/);
+    if (m) return JSON.parse('"' + m[1] + '"');
+  } catch {}
+  return null;
+}
+
+function diffLines(oldStr, newStr) {
+  const a = String(oldStr ?? '').split('\n');
+  const b = String(newStr ?? '').split('\n');
+  const lines = [];
+  let add = 0, del = 0;
+  // Find common prefix & suffix for a clean compact diff preview
+  let p = 0;
+  while (p < a.length && p < b.length && a[p] === b[p]) p++;
+  let sa = a.length - 1, sb = b.length - 1;
+  while (sa >= p && sb >= p && a[sa] === b[sb]) { sa--; sb--; }
+  const ctxBefore = Math.max(0, p - 1);
+  for (let i = ctxBefore; i < p; i++) if (lines.length < 80) lines.push([' ', a[i]]);
+  for (let i = p; i <= sa; i++) { del++; if (lines.length < 80) lines.push(['-', a[i]]); }
+  for (let i = p; i <= sb; i++) { add++; if (lines.length < 80) lines.push(['+', b[i]]); }
+  const ctxAfter = Math.min(a.length - 1, sa + 1);
+  for (let i = sa + 1; i <= ctxAfter; i++) if (lines.length < 80) lines.push([' ', a[i]]);
+  return { add, del, lines };
+}
+
+function summarizeResult(ev, rawContent, s) {
+  const raw = String(rawContent || '');
+  // Strip Antigravity command header boilerplate
+  const body = raw.replace(/^(?:Created At:.*\n|Completed At:.*\n)+/gm, '');
+  const exitM = body.match(/Command exited with code (\d+)/);
+  const exitCode = exitM ? +exitM[1] : null;
+  const isErr = (exitCode != null && exitCode !== 0) || /^Error:/m.test(body) || /^Tool call failed/m.test(body);
+
+  // Extract duration if Created At / Completed At timestamps are present
+  let durationMs = null;
+  const crM = raw.match(/Created At:\s*(\S+)/);
+  const coM = raw.match(/Completed At:\s*(\S+)/);
+  if (crM && coM) {
+    const a = Date.parse(crM[1]), b = Date.parse(coM[1]);
+    if (!Number.isNaN(a) && !Number.isNaN(b) && b >= a) durationMs = b - a;
+  }
+
+  if (isErr) {
+    const cleaned = body.replace(/^Command exited with code \d+\s*/m, '').trim();
+    return {
+      isErr: true, durationMs,
+      result: { summary: clip(cleaned.split('\n').find(l => l.trim()) || (exitCode != null ? `Exit ${exitCode}` : 'Error'), 160), lines: tail(cleaned, 10) },
+    };
+  }
+
+  const kind = ev.toolKind;
+  if (kind === 'bash') {
+    const outM = body.match(/Command output:\s*\n([\s\S]*)/);
+    const out = (outM ? outM[1] : body.replace(/^Command exited with code \d+\s*/m, '')).trim();
+    const ls = tail(out, 10);
+    return { isErr: false, durationMs, result: { summary: ls.length ? `${out.split('\n').length} lines of output` : 'No output', lines: ls } };
+  }
+  if (kind === 'read') {
+    const lm = body.match(/Showing lines (\d+)-(\d+) of (\d+)/);
+    if (lm) return { isErr: false, durationMs, result: { summary: `Read ${+lm[2] - +lm[1] + 1} lines` } };
+    return { isErr: false, durationMs, result: { summary: 'Read' } };
+  }
+  if (kind === 'edit') {
+    const rawArgs = ev._rawArgs || {};
+    if (rawArgs.Target != null || rawArgs.Replacement != null) {
+      const d = diffLines(rawArgs.Target, rawArgs.Replacement);
+      s.linesAdded += d.add; s.linesRemoved += d.del;
+      return { isErr: false, durationMs, result: { summary: `+${d.add} −${d.del}`, diff: d.lines.length ? { start: 1, lines: d.lines } : null } };
+    }
+    return { isErr: false, durationMs, result: { summary: 'Edited' } };
+  }
+  if (kind === 'write') {
+    const rawArgs = ev._rawArgs || {};
+    const n = rawArgs.Content != null ? String(rawArgs.Content).split('\n').length : 0;
+    if (n) s.linesAdded += n;
+    return { isErr: false, durationMs, result: { summary: n ? `Created · ${n} lines` : 'Written' } };
+  }
+  if (ev.name === 'update_steps') return { isErr: false, durationMs, result: { summary: 'Plan updated' } };
+  return { isErr: false, durationMs, result: { summary: clip(body.split('\n').find(l => l.trim()) || 'Done', 160), lines: tail(body, 6) } };
+}
+
+// --- Async cached discovery for live `agy` processes (non-blocking) -------------------------------
+let cachedLive = [];
+let cachedSummaries = new Map();
+let cachedVersion = null;
+let refreshBusy = false;
+let lastRefresh = 0;
+let versionChecked = false;
+const branchCache = new Map();
+
+function checkVersion() {
+  if (versionChecked) return;
+  versionChecked = true;
+  const bin = fs.existsSync(path.join(HOME, '.local', 'bin', 'agy')) ? path.join(HOME, '.local', 'bin', 'agy') : 'agy';
+  execFile(bin, ['--version'], { timeout: 3000 }, (err, out) => {
+    if (!err && out) cachedVersion = out.trim().split(/\s+/).pop() || null;
+  });
+}
+
+function getBranchAsync(cwd) {
+  if (!cwd) return null;
+  const now = Date.now();
+  const c = branchCache.get(cwd);
+  if (c && now - c.at < 10000) return c.branch;
+  if (!c || !c.busy) {
+    const entry = c || { branch: null, at: 0, busy: false };
+    entry.busy = true;
+    branchCache.set(cwd, entry);
+    execFile('git', ['-C', cwd, 'rev-parse', '--abbrev-ref', 'HEAD'], { timeout: 2000 }, (err, out) => {
+      entry.busy = false;
+      entry.at = Date.now();
+      entry.branch = !err && out ? out.trim() : null;
+    });
+  }
+  return c ? c.branch : null;
+}
+
+function refreshSummaries(cb) {
+  if (!fs.existsSync(SUMMARIES_DB)) return cb();
+  execFile('sqlite3', ['-json', SUMMARIES_DB, 'SELECT conversation_id, title, status, workspace_uris, last_modified_time FROM conversation_summaries ORDER BY last_modified_time DESC LIMIT 100;'], { timeout: 2500 }, (err, out) => {
+    if (!err && out) {
+      try {
+        const rows = JSON.parse(out);
+        const m = new Map();
+        for (const r of rows) m.set(r.conversation_id, r);
+        cachedSummaries = m;
+      } catch {}
+    }
+    cb();
+  });
+}
+
+function refreshDiscovery() {
+  const now = Date.now();
+  if (refreshBusy || now - lastRefresh < 1500) return;
+  refreshBusy = true;
+  lastRefresh = now;
+  checkVersion();
+
+  let lockFiles = [];
+  try {
+    lockFiles = fs.readdirSync(PRESENCE_DIR).filter(f => f.endsWith('.lock')).map(f => path.join(PRESENCE_DIR, f));
+  } catch {}
+
+  if (!lockFiles.length) {
+    cachedLive = [];
+    refreshBusy = false;
+    return;
+  }
+
+  // 1) Find which PIDs hold which presence/*.lock files
+  execFile('lsof', ['-F', 'pn', '--', ...lockFiles], { timeout: 3000 }, (err, out) => {
+    const byPid = new Map();
+    if (out) {
+      let curPid = null;
+      for (const line of out.split('\n')) {
+        if (line.startsWith('p')) curPid = +line.slice(1) || null;
+        else if (line.startsWith('n') && curPid) {
+          const base = path.basename(line.slice(1));
+          if (base.endsWith('.lock')) {
+            const convId = base.slice(0, -5);
+            byPid.set(curPid, { pid: curPid, sessionId: convId });
+          }
+        }
+      }
+    }
+    const pids = [...byPid.keys()].filter(alive);
+    if (!pids.length) {
+      cachedLive = [];
+      refreshBusy = false;
+      return;
+    }
+
+    // 2) Resolve cwd, start time, and conversation_summaries in parallel
+    let pending = 3;
+    const cwds = new Map();
+    const starts = new Map();
+    const done = () => {
+      if (--pending > 0) return;
+      const regs = [];
+      for (const pid of pids) {
+        const item = byPid.get(pid);
+        const sum = cachedSummaries.get(item.sessionId);
+        let cwd = cwds.get(pid);
+        if (!cwd && sum && sum.workspace_uris) {
+          try {
+            const uris = JSON.parse(sum.workspace_uris);
+            if (Array.isArray(uris) && uris[0]) cwd = decodeURIComponent(uris[0].replace(/^file:\/\//, ''));
+          } catch {}
+        }
+        const title = (sum && sum.title) || readAnnotationTitle(item.sessionId) || null;
+        const status = sum && sum.status === 'CASCADE_RUN_STATUS_RUNNING' ? 'busy' : 'idle';
+        const updatedAt = sum && sum.last_modified_time ? Date.parse(sum.last_modified_time) || Date.now() : Date.now();
+        regs.push({
+          pid,
+          engine: 'antigravity',
+          sessionId: item.sessionId,
+          cwd: cwd || HOME,
+          startedAt: starts.get(pid) || Date.now(),
+          status,
+          name: title || null,
+          version: cachedVersion,
+          updatedAt,
+        });
+      }
+      cachedLive = regs;
+      refreshBusy = false;
+    };
+
+    execFile('lsof', ['-F', 'pn', '-a', '-p', pids.join(','), '-d', 'cwd'], { timeout: 2500 }, (e2, o2) => {
+      if (o2) {
+        let curPid = null;
+        for (const line of o2.split('\n')) {
+          if (line.startsWith('p')) curPid = +line.slice(1) || null;
+          else if (line.startsWith('n') && curPid) cwds.set(curPid, line.slice(1));
+        }
+      }
+      done();
+    });
+
+    execFile('ps', ['-o', 'pid=,lstart=', '-p', pids.join(',')], { timeout: 2500 }, (e3, o3) => {
+      if (o3) {
+        for (const line of o3.split('\n')) {
+          const m = line.trim().match(/^(\d+)\s+(.+)$/);
+          if (m) {
+            const ms = Date.parse(m[2]);
+            if (!Number.isNaN(ms)) starts.set(+m[1], ms);
+          }
+        }
+      }
+      done();
+    });
+
+    refreshSummaries(done);
+  });
+}
+
+export const antigravityEngine = {
+  id: 'antigravity',
+  aliases: ['agy', 'neon'],
+  label: 'Antigravity',
+  shortLabel: 'AGY',
+  subtitle: 'ANTIGRAVITY · LOCAL CONSOLE',
+  cliHint: 'bin/cui --engine agy',
+  theme: {
+    accent: '#FF2E97',
+    accentRgb: '255,46,151',
+    accentBright: '#FFE8F4',
+    accentSoft: '#FFA8D6',
+    accentMid: '#FF7EC2',
+    hookText: '#F5A6CE',
+    rainHead: '#FFF0F8',
+    rainRun: '#FFC2E2',
+    ansi: '\x1b[38;5;198m',
+  },
+  capabilities: {
+    remoteControl: false,
+    resume: true,
+    handoff: true,
+    nativeQueue: false,
+  },
+  modes: ['default', 'acceptEdits', 'plan', 'auto'],
+  slashCommands: [
+    { name: '/compact', desc: 'Summarize the conversation into a checkpoint to free context' },
+    { name: '/clear', desc: 'Start a fresh conversation' },
+    { name: '/model', desc: 'Switch reasoning model' },
+    { name: '/effort', desc: 'Set reasoning effort level (low–max)' },
+    { name: '/resume', desc: 'Resume a previous conversation' },
+    { name: '/context', desc: 'Open context usage visualization' },
+    { name: '/diff', desc: 'Open interactive diff viewer' },
+    { name: '/agents', desc: 'Manage custom agents and background subagents' },
+    { name: '/mcp', desc: 'Manage MCP servers' },
+    { name: '/hooks', desc: 'Browse active lifecycle hooks' },
+    { name: '/config', desc: 'Open interactive settings panel' },
+    { name: '/credits', desc: 'View AI credits and quota' },
+    { name: '/fork', desc: 'Clone current conversation into a parallel thread' },
+    { name: '/goal', desc: 'Run autonomously until the goal is verified complete' },
+    { name: '/grill-me', desc: 'Interview you one question at a time to align on a plan' },
+    { name: '/boost', desc: 'Run multi-agent deep reasoning loop' },
+    { name: '/learn', desc: 'Capture corrections as persistent rules or skills' },
+    { name: '/help', desc: 'Show all commands and shortcuts' },
+  ],
+  envFilter: CHILD_ENV,
+  prettyModel,
+  toolKind,
+  scanVersions: () => { versionChecked = false; checkVersion(); },
+  latestVersion: () => null, // agy auto-updates separately; no local versions dir comparison
+
+  discover() {
+    refreshDiscovery();
+    return cachedLive.filter(r => alive(r.pid));
+  },
+
+  locateTranscript(s) {
+    if (s.file) {
+      const upgraded = preferFullTranscript(s.file);
+      if (upgraded && upgraded !== s.file) switchTranscript(s, upgraded);
+      if (fs.existsSync(s.file)) return s.file;
+    }
+    if (!s.sessionId) return null;
+    const logsDir = path.join(BRAIN_DIR, s.sessionId, '.system_generated', 'logs');
+    const full = path.join(logsDir, 'transcript_full.jsonl');
+    if (fs.existsSync(full)) return (s.file = full);
+    const compact = path.join(logsDir, 'transcript.jsonl');
+    if (fs.existsSync(compact)) return (s.file = compact);
+    return null;
+  },
+
+  peekTitle(s) {
+    if (!s.sessionId) return null;
+    const sum = cachedSummaries.get(s.sessionId);
+    if (sum && sum.title) return sum.title;
+    return readAnnotationTitle(s.sessionId);
+  },
+
+  remoteInfo() {
+    return { remote: false, remoteUrl: null };
+  },
+
+  folders() {
+    const out = [];
+    try {
+      const st = JSON.parse(fs.readFileSync(SETTINGS_PATH, 'utf8'));
+      for (const p of st.trustedWorkspaces || []) {
+        try { if (fs.statSync(p).isDirectory()) out.push([p, Date.now() - 86400000]); } catch {}
+      }
+    } catch {}
+    for (const r of cachedSummaries.values()) {
+      try {
+        const uris = JSON.parse(r.workspace_uris || '[]');
+        for (const u of uris) {
+          const p = decodeURIComponent(String(u).replace(/^file:\/\//, ''));
+          if (fs.existsSync(p) && fs.statSync(p).isDirectory()) out.push([p, Date.parse(r.last_modified_time) || 0]);
+        }
+      } catch {}
+    }
+    return out;
+  },
+
+  buildLaunchArgs({ prompt, mode, resumeId }) {
+    const args = ['--engine', 'antigravity'];
+    if (mode && mode !== 'default') {
+      const m = MODE_TO_CLI[mode];
+      if (!m) throw new Error('Unknown permission mode ' + mode);
+      args.push('--mode', m);
+    }
+    if (resumeId) args.push('--resume', resumeId);
+    const text = String(prompt || '').replace(/\r\n?/g, '\n').trim();
+    if (text) args.push('-i', text);
+    return args;
+  },
+
+  ingestRecord(s, o) {
+    const ms = o.created_at ? Date.parse(o.created_at) : null;
+    if (ms) { s.firstMs = s.firstMs || ms; s.lastMs = ms; }
+    if (!s.branch) {
+      const b = getBranchAsync(s.cwd);
+      if (b) s.branch = b;
+    }
+    if (!s._agyOpenTools) s._agyOpenTools = [];
+
+    const ts = ms ? hms(ms) : '';
+    const idx = o.step_index != null ? o.step_index : s.events.length;
+
+    if (o.type === 'USER_INPUT') {
+      const text = extractUserRequest(o.content);
+      if (!text) return;
+      const origin = s.consoleTexts.has(text.trim()) ? 'console' : 'terminal';
+      s.push({ kind: 'user', key: 'agy-u-' + idx, ts, at: ms, text, origin });
+      s.unqueue(text);
+      s.notePrs(text);
+      return;
+    }
+
+    if (o.type === 'PLANNER_RESPONSE') {
+      if (o.model && (!s.model || !s.model.includes(' '))) s.model = o.model;
+      const tot = (o.input_tokens || 0) + (o.cache_read_tokens || 0) + (o.output_tokens || 0);
+      if (tot > 0) s.context = tot;
+
+      if (o.thinking && String(o.thinking).trim()) {
+        s.push({ kind: 'thinking', key: 'agy-th-' + idx, msgId: 'agy-' + idx, ts, at: ms, seconds: null, text: String(o.thinking).trim() });
+      }
+      if (o.content && String(o.content).trim()) {
+        const text = String(o.content).trim();
+        s.push({ kind: 'assistant', key: 'agy-a-' + idx, msgId: 'agy-' + idx, ts, at: ms, text, engine: 'antigravity', engineLabel: 'Antigravity' });
+        s.notePrs(text);
+        s.progress.onText(text, ms);
+      }
+      if (Array.isArray(o.tool_calls)) {
+        o.tool_calls.forEach((tc, k) => {
+          const name = tc.name || 'tool';
+          const rawArgs = unwrapArgs(tc.args);
+          const input = {};
+          for (const [ak, av] of Object.entries(rawArgs)) input[ak] = av;
+          // Normalize canonical fields so Terrain's feed, map, rain, and diff UI work uniformly
+          const fp = rawArgs.Path || rawArgs.TargetFile || rawArgs.DirectoryPath || rawArgs.SearchPath;
+          if (fp) input.file_path = s.rel(String(fp));
+          if (rawArgs.CommandLine) input.command = String(rawArgs.CommandLine);
+          if (rawArgs.Query) input.pattern = String(rawArgs.Query);
+          if (rawArgs.Pattern) input.pattern = String(rawArgs.Pattern);
+          if (rawArgs.toolSummary) input.description = String(rawArgs.toolSummary);
+
+          const id = `agy-tc-${idx}-${k}`;
+          const tk = toolKind(name);
+          const ev = s.push({
+            kind: 'tool', key: id, id, name, toolKind: tk, ts, at: ms, ms, status: 'running', input: trimInput(input),
+          });
+          ev._rawArgs = rawArgs;
+          s.toolIdx.set(id, s.events.length - 1);
+          s._agyOpenTools.push(id);
+
+          if (tk === 'bash' && input.command) s.notePrCommand(input.command);
+          const fk = FILE_TOOLS[name];
+          if (fk && fp) s.touch(String(fp), fk);
+          if (name === 'update_steps' && Array.isArray(rawArgs.steps)) {
+            s.todos = rawArgs.steps.map(st => ({
+              text: st.title || '',
+              status: st.status === 'done' ? 'completed' : st.status === 'in_progress' ? 'in_progress' : 'pending',
+            }));
+          }
+          if (name === 'invoke_subagent' || (name === 'swarm' && rawArgs.action === 'add')) {
+            const hintTxt = String(rawArgs.Prompt || rawArgs.brief || rawArgs.Role || '');
+            const pm = hintTxt.match(/(?:^|[\s(`'"])((?:[\w.-]+\/)+[\w.-]*)/);
+            const targetPath = pm ? s.rel(pm[1].replace(/[.,:;)`'"]+$/, '')) : null;
+            s.agents.push({
+              id: 'ag' + (s.agents.length + 1), toolId: id,
+              type: rawArgs.TypeName || rawArgs.name || 'subagent',
+              description: rawArgs.Role || rawArgs.name || clip(rawArgs.Prompt || rawArgs.brief || '', 60),
+              targetPath,
+              status: 'running', toolUses: 0, tokens: 0, seconds: 0, startMs: ms,
+            });
+          }
+        });
+      }
+      return;
+    }
+
+    if (o.type === 'GENERIC' || o.type === 'TOOL_RESULT') {
+      const toolId = s._agyOpenTools.shift();
+      if (!toolId) return;
+      const i = s.toolIdx.get(toolId);
+      if (i == null) return;
+      const ev = s.events[i];
+      const { isErr, durationMs, result } = summarizeResult(ev, o.content, s);
+      ev.status = isErr ? 'error' : 'ok';
+      if (durationMs != null) ev.durationMs = durationMs;
+      else if (ev.ms && ms && ms >= ev.ms) ev.durationMs = ms - ev.ms;
+      ev.result = result;
+      delete ev._rawArgs;
+      s.notePrs(o.content);
+      ev.rev++;
+      s.mark(i);
+      if (s.pending && s.pending.tool === ev.name) s.clearPending();
+      const ag = s.agents.find(a => a.toolId === ev.id);
+      if (ag) { ag.status = isErr ? 'failed' : 'done'; ag.endMs = ms || s.lastMs; }
+    }
+  },
+
+  onHook(s, h, ctx) {
+    if (h.conversationId && h.conversationId !== s.sessionId) s.setSessionId(h.conversationId);
+    const tp = preferFullTranscript(h.transcriptPath);
+    if (tp && tp !== s.file) switchTranscript(s, tp);
+    if (h.modelName && h.modelName !== 'auto' && (!s.model || !s.model.includes(' '))) s.model = h.modelName;
+    if (h.cwd && !s.branch) { const b = getBranchAsync(h.cwd); if (b) s.branch = b; }
+
+    switch (h.hookEventName) {
+      case 'SessionStart':
+        s.rev++;
+        return {};
+      case 'PreInvocation': {
+        s.clearPending();
+        if (s.reg) s.reg.status = 'busy';
+        s.engineSpin = { verb: 'Thinking', thinking: true, tool: false, since: (s.engineSpin && s.engineSpin.since) || Date.now() };
+        const extra = [];
+        const userText = String(h.lastUserInput || '').trim();
+        if (userText) s.unqueue(userText);
+        if (userText && ctx.takeInjection(userText)) {
+          s.consoleTexts.add(userText);
+          // Retag if already parsed from transcript before hook fired
+          for (let i = s.events.length - 1; i >= Math.max(0, s.events.length - 20); i--) {
+            const e = s.events[i];
+            if (e.kind === 'user' && e.origin !== 'console' && e.text.trim() === userText) {
+              e.origin = 'console'; e.rev++; s.mark(i); break;
+            }
+          }
+          extra.push(CONSOLE_CONTEXT);
+        }
+        const pointer = ctx.consumePointer();
+        if (pointer) extra.push(pointer);
+        s.rev++;
+        if (extra.length) {
+          return { injectSteps: [{ systemMessage: { systemMessage: extra.join('\n\n') } }] };
+        }
+        return {};
+      }
+      case 'Stop':
+        s.clearPending();
+        s.engineSpin = null;
+        if (s.reg) s.reg.status = 'idle';
+        s.rev++;
+        return {};
+      default:
+        s.rev++;
+        return {};
+    }
+  },
+
+  onStatus(s, j, viewers, port) {
+    const cid = j.conversation_id || j.session_id;
+    if (cid && cid !== s.sessionId) s.setSessionId(cid);
+    const tp = preferFullTranscript(j.transcript_path);
+    if (tp && tp !== s.file) switchTranscript(s, tp);
+    if (j.conversation_title) s.title = j.conversation_title;
+    if (j.version && s.reg) s.reg.version = j.version;
+    if (j.model) {
+      if (j.model.display_name || j.model.id) s.model = j.model.display_name || j.model.id;
+      if (j.model.effort) s.effort = j.model.effort;
+    }
+    if (j.cycle_mode !== undefined) {
+      s.permissionMode = MODE_FROM_CLI[j.cycle_mode] || 'default';
+    } else if (!s.screen) {
+      s.permissionMode = 'default';
+    }
+    if (j.agent_state && s.reg) {
+      const nextSt = (j.agent_state === 'working' || j.agent_state === 'tool_use' || j.agent_state === 'reviewing') ? 'busy' : 'idle';
+      const changedSt = s.reg.status !== nextSt;
+      s.reg.status = nextSt;
+      s.reg.provisional = false;
+      if (j.agent_state === 'working') {
+        s.engineSpin = { verb: 'Thinking', thinking: true, tool: false, since: (s.engineSpin && s.engineSpin.since) || Date.now() };
+      } else if (j.agent_state === 'tool_use') {
+        s.engineSpin = { verb: 'Running tool', thinking: false, tool: true, since: (s.engineSpin && s.engineSpin.since) || Date.now() };
+      } else {
+        s.engineSpin = null;
+      }
+      if (changedSt && s.hub) s.hub.listChanged();
+    }
+    // Reconcile locally-tracked queued messages once Antigravity is idle with zero pending inputs
+    if (j.agent_state === 'idle' && !j.pending_input_count && s.queue.length) {
+      const now = Date.now();
+      const kept = s.queue.filter(q => now - q.at < 3000);
+      if (kept.length !== s.queue.length) { s.queue = kept; s.rev++; }
+    }
+    if (!s.branch) { const b = getBranchAsync(s.cwd); if (b) s.branch = b; }
+
+    // Surface tool confirmation prompts via statusLine (enriched with transcript tool call + screen box)
+    if (j.tool_confirmation_pending) {
+      s.poll();
+      let liveTool = null;
+      for (let i = s.events.length - 1; i >= Math.max(0, s.events.length - 20); i--) {
+        const e = s.events[i];
+        if (e.kind === 'user') break;
+        if (e.kind === 'tool' && e.status === 'running') { liveTool = e; break; }
+      }
+      if (!s.pending) {
+        s.pending = {
+          id: ++s.hub.seq,
+          kind: 'permission',
+          tool: liveTool ? liveTool.name : 'tool_confirmation',
+          toolKind: liveTool ? liveTool.toolKind : null,
+          input: liveTool ? Object.assign({}, liveTool.input) : {},
+          suggestions: [],
+          mode: s.permissionMode || 'default',
+          at: Date.now(),
+          seen: false,
+          defaultOptions: [{ key: 'y', label: 'Allow (y)' }, { key: 'n', label: 'Deny (n)' }],
+        };
+      } else if (liveTool && (s.pending.tool === 'tool_confirmation' || !Object.keys(s.pending.input || {}).length)) {
+        s.pending.tool = liveTool.name;
+        s.pending.toolKind = liveTool.toolKind;
+        s.pending.input = Object.assign({}, liveTool.input);
+      }
+    } else if (s.pending && s.pending.defaultOptions) {
+      s.clearPending();
+    }
+
+    // Normalize Antigravity statusLine into Terrain's canonical status shape
+    const cw = j.context_window || {};
+    const rateLimits = {};
+    if (j.quota && typeof j.quota === 'object') {
+      const entries = Object.entries(j.quota).filter(([, v]) => v && !v.disabled && v.remaining_fraction != null);
+      if (entries[0]) {
+        const [, q0] = entries[0];
+        rateLimits.session = { used_percentage: Math.round((1 - q0.remaining_fraction) * 100), resets_at: q0.reset_time || (q0.reset_in_seconds ? Date.now() + q0.reset_in_seconds * 1000 : null) };
+      }
+      if (entries[1]) {
+        const [, q1] = entries[1];
+        rateLimits.weekly = { used_percentage: Math.round((1 - q1.remaining_fraction) * 100), resets_at: q1.reset_time || (q1.reset_in_seconds ? Date.now() + q1.reset_in_seconds * 1000 : null) };
+      }
+    }
+    s.status = {
+      model: j.model,
+      context_window: cw,
+      cost: j.cost && j.cost.total_usd != null ? { total_cost_usd: j.cost.total_usd } : undefined,
+      rate_limits: rateLimits,
+      raw: j,
+    };
+    s.rev++;
+
+    const pct = cw.used_percentage != null ? Math.round(cw.used_percentage) : null;
+    const cost = j.cost && j.cost.total_usd != null ? '$' + j.cost.total_usd.toFixed(2) : null;
+    return `${this.theme.ansi}◆ terrain\x1b[0m\x1b[38;5;245m${viewers ? ' · console open' : ' · console on :' + port}${pct != null ? ' · ctx ' + pct + '%' : ''}${cost ? ' · ' + cost : ''}\x1b[0m`;
+  },
+
+  extractHookSessionId(h) { return h.conversationId || h.session_id || null; },
+  extractStatusSessionId(j) { return j.conversation_id || j.session_id || null; },
+};

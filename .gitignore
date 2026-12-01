@@ -1,0 +1,6 @@
+# caches, logs, and OS clutter
+__pycache__/
+*.pyc
+.DS_Store
+.cui-launch.log
+node_modules/

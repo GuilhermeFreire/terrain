@@ -1,0 +1,455 @@
+#!/usr/bin/env python3
+"""cui: run a coding CLI (Claude Code, Antigravity, …) in this terminal exactly as usual,
+and let the Terrain console mirror and drive it too.
+
+    cui [any claude arguments]
+    cui --engine agy [any agy arguments]
+    cui attach [pid]      open a background session (one the console started) in this terminal
+
+The CLI runs inside a pseudo-terminal owned by this wrapper. Everything you type goes straight through,
+and everything the CLI draws comes straight back, so the terminal stays the primary interface. The
+console (server/server.mjs) can additionally write keystrokes into the session through a unix socket:
+prompts, 1/2/3 for permission prompts, Esc, Shift+Tab.
+
+Session-scoped settings are passed with --settings so global CLI settings stay untouched.
+Python 3 standard library only.
+"""
+import base64
+import errno
+import fcntl
+import json
+import os
+import pty
+import select
+import shutil
+import signal
+import socket
+import struct
+import sys
+import termios
+import time
+import tty
+
+STATE_DIR = os.path.expanduser("~/.claude-ui")
+RUN_DIR = os.path.join(STATE_DIR, "run")
+CONFIG = os.path.join(STATE_DIR, "config.json")  # {"settings": ["~/path/to/settings.json", …]}
+HOOK = os.path.join(os.path.dirname(os.path.realpath(__file__)), "cui-hook")
+
+CLAUDE_HOOK_EVENTS = ["SessionStart", "SessionEnd", "UserPromptSubmit", "PermissionRequest", "Notification", "Stop"]
+
+ENGINES = {
+    "claude": {
+        "id": "claude",
+        "binary": "claude",
+        "fallback": os.path.expanduser("~/.local/bin/claude"),
+        "aliases": ("claude", "claude-code", "cc"),
+        "settings_hooks": True,
+        "settings_statusline": True,
+        "default_config_key": "settings",
+    },
+    "antigravity": {
+        "id": "antigravity",
+        "binary": "agy",
+        "fallback": os.path.expanduser("~/.local/bin/agy"),
+        "aliases": ("antigravity", "agy", "neon"),
+        "settings_hooks": False,  # agy loads hooks from ~/.gemini/config/hooks.json
+        "settings_statusline": True,
+        "default_config_key": "agySettings",
+    },
+}
+
+ALIAS_MAP = {alias: cfg for cfg in ENGINES.values() for alias in cfg["aliases"]}
+
+
+def parse_engine(argv):
+    """Pull --engine <name> out of argv; defaults to claude so existing usage is untouched."""
+    engine_name = os.environ.get("CUI_DEFAULT_ENGINE", "claude")
+    rest = []
+    i = 0
+    while i < len(argv):
+        a = argv[i]
+        if a == "--":
+            rest.extend(argv[i:])
+            break
+        if a == "--engine" and i + 1 < len(argv):
+            engine_name = argv[i + 1]
+            i += 2
+            continue
+        if a.startswith("--engine="):
+            engine_name = a.split("=", 1)[1]
+            i += 1
+            continue
+        rest.append(a)
+        i += 1
+    cfg = ALIAS_MAP.get(engine_name.lower())
+    if not cfg:
+        known = ", ".join(sorted(ENGINES.keys()))
+        sys.exit(f"cui: unknown engine '{engine_name}' (supported: {known})")
+    return cfg, rest
+
+
+def find_binary(cfg):
+    return shutil.which(cfg["binary"]) or cfg["fallback"]
+
+
+def split_settings(args):
+    """Pull any --settings the user passed out of args, so they can be merged with the console's own."""
+    rest, theirs = [], []
+    i = 0
+    while i < len(args):
+        a = args[i]
+        if a == "--":
+            rest.extend(args[i:])
+            break
+        if a == "--settings" and i + 1 < len(args):
+            theirs.append(args[i + 1])
+            i += 2
+            continue
+        if a.startswith("--settings="):
+            theirs.append(a.split("=", 1)[1])
+        else:
+            rest.append(a)
+        i += 1
+    return rest, theirs
+
+
+def load_settings(value):
+    try:
+        if value.lstrip().startswith("{"):
+            return json.loads(value)
+        with open(os.path.expanduser(value)) as f:
+            return json.load(f)
+    except (OSError, ValueError) as e:
+        sys.exit(f"cui: could not read --settings {value}: {e}")
+
+
+def settings_json(cfg, theirs):
+    """One --settings JSON for the engine: the user's settings merged with Terrain's hooks/statusLine."""
+    merged = {}
+    for value in theirs:
+        for k, v in load_settings(value).items():
+            if k == "hooks":
+                for event, entries in v.items():
+                    merged.setdefault("hooks", {}).setdefault(event, []).extend(entries)
+            else:
+                merged[k] = v
+    if cfg["settings_hooks"]:
+        hook = {"type": "command", "command": HOOK, "timeout": 5}
+        for event in CLAUDE_HOOK_EVENTS:
+            merged.setdefault("hooks", {}).setdefault(event, []).append({"hooks": [hook]})
+    if cfg["settings_statusline"] and os.environ.get("CUI_STATUSLINE", "1") != "0" and "statusLine" not in merged:
+        merged["statusLine"] = {"type": "command", "command": f"{HOOK} status", "padding": 0}
+    return json.dumps(merged) if merged else None
+
+
+def build_settings(cfg, argv):
+    """Engine args minus any --settings, plus one merged --settings value to pass instead."""
+    args, theirs = split_settings(argv)
+    try:
+        with open(CONFIG) as f:
+            defaults = json.load(f).get(cfg["default_config_key"], [])
+    except (OSError, ValueError):
+        defaults = []
+    files, seen = [], set()
+    for v in defaults + theirs:
+        k = v if v.lstrip().startswith("{") else os.path.realpath(os.path.expanduser(v))
+        if k not in seen:
+            seen.add(k)
+            files.append(v)
+    return args, settings_json(cfg, files)
+
+
+def write_all(fd, data):
+    while data:
+        try:
+            n = os.write(fd, data)
+        except InterruptedError:
+            continue
+        except BlockingIOError:
+            select.select([], [fd], [], 1)
+            continue
+        data = data[n:]
+
+
+# what the attaching terminal is left with when it detaches: no bracketed paste, focus or mouse
+# reporting, default keyboard protocol, visible cursor, main screen, default colours
+TERM_RESET = b"\x1b[?2004l\x1b[?1004l\x1b[?1000l\x1b[?1002l\x1b[?1003l\x1b[?1006l\x1b[<u\x1b[?25h\x1b[?1049l\x1b[0m"
+DETACH_KEY = b"\x1d"  # Ctrl+]
+
+
+def child_pid_of(w):
+    return w.get("childPid", w.get("claudePid"))
+
+
+def running_sessions():
+    out = []
+    try:
+        names = os.listdir(RUN_DIR)
+    except FileNotFoundError:
+        return out
+    for n in names:
+        if not n.endswith(".json"):
+            continue
+        try:
+            with open(os.path.join(RUN_DIR, n)) as f:
+                w = json.load(f)
+            os.kill(w["wrapperPid"], 0)
+        except (OSError, ValueError, KeyError):
+            continue
+        out.append(w)
+    return sorted(out, key=lambda w: w.get("startedAt", 0))
+
+
+def attach(argv):
+    """cui attach [pid]: show a running cui session in this terminal and type into it. Ctrl+] detaches and
+    leaves it running. An id that isn't a cui session goes to `claude attach`."""
+    sessions = running_sessions()
+    if not argv:
+        if not sessions:
+            sys.exit("cui: no cui sessions are running")
+        for w in sessions:
+            where = "background" if w.get("detached") else "terminal"
+            eng = w.get("engine", "claude")
+            cpid = child_pid_of(w)
+            print(f"{cpid:>7}  {eng:<12}  {where:<10}  {w['cwd'].replace(os.path.expanduser('~'), '~', 1)}")
+        print("\ncui attach <pid> opens one here; Ctrl+] detaches and leaves it running")
+        return
+    target = argv[0]
+    w = next((w for w in sessions if target in (str(child_pid_of(w)), str(w["wrapperPid"]))), None)
+    if w is None:
+        claude = find_binary(ENGINES["claude"])
+        os.execv(claude, [claude, "attach", *argv])
+    if not os.isatty(0):
+        sys.exit("cui attach needs a terminal")
+    conn = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+    conn.connect(w["socket"])
+
+    def send(msg):
+        conn.sendall((json.dumps(msg) + "\n").encode())
+
+    old = termios.tcgetattr(0)
+    write_all(1, b"\x1b[2J\x1b[3J\x1b[H")
+    tty.setraw(0)
+    signal.signal(signal.SIGWINCH, lambda *_: send({"resize": list(get_winsize(0)[:2])}))
+    send({"subscribe": True, "attach": list(get_winsize(0)[:2])})
+    buf, ended = b"", False
+    try:
+        while True:
+            try:
+                ready, _, _ = select.select([0, conn], [], [])
+            except InterruptedError:
+                continue
+            if 0 in ready:
+                data = os.read(0, 65536)
+                if not data:
+                    break
+                head, key, _ = data.partition(DETACH_KEY)
+                if head:
+                    send({"write_b64": base64.b64encode(head).decode()})
+                if key:
+                    break
+            if conn in ready:
+                chunk = conn.recv(65536)
+                if not chunk:
+                    ended = True
+                    break
+                *lines, buf = (buf + chunk).split(b"\n")
+                for line in lines:
+                    try:
+                        msg = json.loads(line)
+                    except ValueError:
+                        continue
+                    if "out" in msg:
+                        write_all(1, base64.b64decode(msg["out"]))
+    finally:
+        termios.tcsetattr(0, termios.TCSAFLUSH, old)
+        write_all(1, TERM_RESET + b"\r\n")
+    print("The session has ended." if ended else f"Detached. It keeps running: cui attach {child_pid_of(w)}")
+
+
+def get_winsize(fd):
+    return struct.unpack("HHHH", fcntl.ioctl(fd, termios.TIOCGWINSZ, b"\0" * 8))
+
+
+def set_winsize(fd, rows, cols):
+    fcntl.ioctl(fd, termios.TIOCSWINSZ, struct.pack("HHHH", rows, cols, 0, 0))
+
+
+def main():
+    cfg, raw_args = parse_engine(sys.argv[1:])
+    binary = find_binary(cfg)
+    os.makedirs(RUN_DIR, mode=0o700, exist_ok=True)
+    me = os.getpid()
+    sock_path = os.path.join(RUN_DIR, f"{me}.sock")
+    info_path = os.path.join(RUN_DIR, f"{me}.json")
+    if os.path.exists(sock_path):
+        os.unlink(sock_path)
+    srv = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+    srv.bind(sock_path)
+    os.chmod(sock_path, 0o600)
+    srv.listen(8)
+    srv.setblocking(False)
+
+    args, settings = build_settings(cfg, raw_args)
+    env = dict(os.environ, CUI_WRAPPER_PID=str(me), CUI_ENGINE=cfg["id"])
+    # SIGTERM/SIGHUP (closing the terminal tab) should still clean up the socket and registration
+    for sig in (signal.SIGTERM, signal.SIGHUP):
+        signal.signal(sig, lambda *_: sys.exit(128 + 15))
+    child, master = pty.fork()
+    if child == 0:
+        try:
+            exec_args = [binary, "--settings", settings, *args] if settings else [binary, *args]
+            os.execve(binary, exec_args, env)
+        except OSError as e:
+            sys.stderr.write(f"cui: could not start {binary}: {e}\n")
+            os._exit(127)
+
+    stdin_tty = os.isatty(0)
+    with open(info_path, "w") as f:
+        json.dump({
+            "wrapperPid": me,
+            "engine": cfg["id"],
+            "logicalId": os.environ.get("CUI_LOGICAL_ID") or None,
+            "childPid": child,
+            "claudePid": child,  # kept for backward compatibility
+            "socket": sock_path,
+            "cwd": os.getcwd(),
+            "startedAt": int(time.time() * 1000),
+            "args": raw_args,
+            "detached": not stdin_tty,
+        }, f)
+
+    clients = {}
+    subscribers = set()  # console connections that mirror the screen
+    recent = bytearray()  # tail of the output, replayed to a console that subscribes mid-session
+    try:  # the virtual screen of a background session (an attaching terminal resizes it)
+        size = [max(10, int(x)) for x in os.environ.get("CUI_SIZE", "50x150").lower().split("x")][:2]
+    except ValueError:
+        size = [50, 150]
+    nudge = []  # [deadline, rows, cols]: the second half of a forced redraw
+
+    def broadcast(msg):
+        line = (json.dumps(msg) + "\n").encode()
+        for conn in list(subscribers):
+            try:
+                conn.sendall(line)
+            except OSError:  # a stalled or closed console never holds up the terminal
+                subscribers.discard(conn)
+
+    def resize():
+        size[:] = get_winsize(0)[:2]
+        set_winsize(master, *size)
+        broadcast({"size": size})
+
+    def set_size(rows, cols):
+        size[:] = [rows, cols]
+        set_winsize(master, rows, cols)
+        broadcast({"size": size})
+
+    def redraw_at(rows, cols):
+        if [rows, cols] != size:
+            set_size(rows, cols)
+        else:
+            set_size(rows, max(10, cols - 1))
+            nudge[:] = [time.monotonic() + 0.12, rows, cols]
+
+    old_attrs = None
+    if stdin_tty:
+        old_attrs = termios.tcgetattr(0)
+        size[:] = get_winsize(0)[:2]
+        tty.setraw(0)
+        signal.signal(signal.SIGWINCH, lambda *_: resize())
+    set_winsize(master, *size)
+
+    stdin_open = True
+    try:
+        while True:
+            watch = [master, srv, *clients] + ([0] if stdin_open else [])
+            wait = max(0, nudge[0] - time.monotonic()) if nudge else None
+            try:
+                ready, _, _ = select.select(watch, [], [], wait)
+            except InterruptedError:
+                continue
+            if nudge and time.monotonic() >= nudge[0]:
+                set_size(nudge[1], nudge[2])
+                nudge.clear()
+            if master in ready:
+                try:
+                    data = os.read(master, 65536)
+                except OSError as e:
+                    if e.errno == errno.EIO:  # child closed the terminal
+                        break
+                    raise
+                if not data:
+                    break
+                write_all(1, data)
+                recent.extend(data)
+                del recent[:-262144]
+                if subscribers:
+                    broadcast({"out": base64.b64encode(data).decode()})
+            if 0 in ready:
+                data = os.read(0, 65536)
+                if data:
+                    write_all(master, data)
+                else:
+                    stdin_open = False
+            if srv in ready:
+                try:
+                    conn, _ = srv.accept()
+                    conn.setblocking(False)
+                    clients[conn] = b""
+                except BlockingIOError:
+                    pass
+            for conn in [c for c in clients if c in ready]:
+                try:
+                    chunk = conn.recv(65536)
+                except (BlockingIOError, ConnectionResetError, TimeoutError):
+                    chunk = b""
+                if not chunk:
+                    conn.close()
+                    del clients[conn]
+                    subscribers.discard(conn)
+                    continue
+                buf = clients[conn] + chunk
+                *lines, clients[conn] = buf.split(b"\n")
+                for line in lines:
+                    try:
+                        msg = json.loads(line)
+                        if msg.get("subscribe"):
+                            conn.setblocking(True)
+                            conn.settimeout(0.2)
+                            subscribers.add(conn)
+                            conn.sendall((json.dumps({"size": size}) + "\n").encode())
+                            if msg.get("attach") and not stdin_tty:
+                                redraw_at(*[max(10, int(x)) for x in msg["attach"][:2]])
+                            else:
+                                conn.sendall((json.dumps({"out": base64.b64encode(bytes(recent)).decode()}) + "\n").encode())
+                        elif "resize" in msg:
+                            if not stdin_tty:
+                                set_size(*[max(10, int(x)) for x in msg["resize"][:2]])
+                        else:
+                            data = base64.b64decode(msg["write_b64"]) if "write_b64" in msg else msg["write"].encode()
+                            write_all(master, data)
+                            conn.sendall(b'{"ok":true}\n')
+                    except (ValueError, KeyError, OSError):
+                        try:
+                            conn.sendall(b'{"ok":false}\n')
+                        except OSError:
+                            pass
+    finally:
+        if old_attrs is not None:
+            termios.tcsetattr(0, termios.TCSAFLUSH, old_attrs)
+        for path in (sock_path, info_path):
+            try:
+                os.unlink(path)
+            except FileNotFoundError:
+                pass
+    _, status = os.waitpid(child, 0)
+    sys.exit(os.waitstatus_to_exitcode(status))
+
+
+if __name__ == "__main__":
+    if sys.argv[1:2] == ["attach"]:
+        attach(sys.argv[2:])
+    else:
+        main()

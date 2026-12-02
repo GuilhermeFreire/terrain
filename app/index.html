@@ -1116,6 +1116,26 @@ body.fm-on #app *,body.fm-on #app *::before,body.fm-on #app *::after{animation-p
 .ne-em{position:absolute;left:-10px;right:-10px;top:50%;z-index:3;transform:translateY(-50%) skewX(-12deg);pointer-events:none;opacity:0;background:var(--ec);color:#120204;font:800 italic 22px/1.2 var(--cond);letter-spacing:.08em;text-align:center;white-space:nowrap;overflow:hidden}
 .ne-flash{position:absolute;inset:0;z-index:2;pointer-events:none;background:var(--ec);opacity:0}
 /* ---------- new session ---------- */
+#sessions{position:relative}
+#sessions .ph .ebtn{flex:none;margin-left:5px;padding:3px 6px;border:1px solid rgba(255,42,42,.42);font:700 11px/1 var(--cond);letter-spacing:.15em;color:#FF9C9C;cursor:pointer;transition:background .15s,border-color .15s,color .15s,box-shadow .15s}
+#sessions .ph .ebtn:hover{border-color:var(--red);color:#fff;background:rgba(255,42,42,.18)}
+#sessions .ph .ebtn.armed{border-color:var(--red);background:var(--red);color:#090204;box-shadow:0 0 14px rgba(255,42,42,.55);animation:endBtnPulse 1.1s ease-in-out infinite}
+#sessions .ph .ebtn:disabled{opacity:.35;pointer-events:none}
+@keyframes endBtnPulse{0%,100%{box-shadow:0 0 8px rgba(255,42,42,.45)}50%{box-shadow:0 0 18px rgba(255,42,42,.9)}}
+#sessions.arming .hv:not(.arm-del):not(.hadd){opacity:.42;transition:opacity .18s}
+#sessions.arming .srow:not(.arm-del){opacity:.48;transition:opacity .18s}
+.hv.arm-del{--c:#FF2A2A!important;z-index:5}
+.hv.arm-del .hb{background:#FF2A2A!important;opacity:1!important}
+.hv.arm-del .hi{background:rgba(255,42,42,.24)!important}
+.hv.arm-del .hg{inset:-7px;background:#FF2A2A!important;opacity:.62!important;animation:endHexPulse .95s ease-in-out infinite!important}
+.hv.arm-del .hn,.hv.arm-del .hj{color:#fff!important}
+.srow.arm-del{border-left-color:#FF2A2A!important;background:rgba(255,42,42,.15)!important;box-shadow:inset 0 0 18px rgba(255,42,42,.16)}
+@keyframes endHexPulse{0%,100%{opacity:.32;transform:scale(.98)}50%{opacity:.82;transform:scale(1.06)}}
+.end-line{position:absolute;inset:0;width:100%;height:100%;pointer-events:none;z-index:25;overflow:visible}
+.end-line .el-flow{stroke-dasharray:6 5;animation:endFlow .48s linear infinite}
+@keyframes endFlow{from{stroke-dashoffset:22}to{stroke-dashoffset:0}}
+.end-line .el-ring{transform-box:fill-box;transform-origin:center;animation:endLockRing 1.15s ease-out infinite}
+@keyframes endLockRing{0%{opacity:.95;transform:scale(.65)}100%{opacity:0;transform:scale(1.9)}}
 #sessions .ph .nbtn{flex:none;margin-left:8px;padding:3px 6px;border:1px solid var(--green);font:700 11px/1 var(--cond);letter-spacing:.16em;color:var(--green)}
 #sessions .ph .nbtn:hover{background:rgba(var(--accent-rgb),.12)}
 .sr em.bgk{font-style:normal;color:var(--cyan)}
@@ -1476,12 +1496,10 @@ function renderTop(){
     <span class="chip surf" id="surf" data-tip="${esc(eng.label + ' shapes replies for where you are.\nConsole focused: tables and charts go on the stage.\nTerminal: plain text.\nA hook tells ' + eng.label + ' which surface you are on.\n\nTry it: switch to another window and this flips.')}"><span class="k">REPLIES FOR</span><span class="lamps"><i data-s="console"></i><i data-s="terminal"></i><i data-s="remote"></i></span><b id="surfL"></b></span>
     ${F.update ? `<button class="chip upd" id="topUpd" data-tip="${esc(eng.label + ' ' + F.update.latest + ' is installed.\nThis session still runs ' + M.version + '; restart it to update.')}">v${esc(M.version)} ▲ ${esc(F.update.latest)}</button>` : M.version ? `<span class="chip mono">v${esc(M.version)}</span>` : ''}
     ${rcCap ? (M.wrapped ? `<button class="chip rc${M.remote ? ' on' : ''}" id="topRc" data-tip="${esc(M.remote ? 'Remote Control is on: this session is reachable from claude.ai/code and your phone.\nClick to disconnect (sends /remote-control).' : 'Control this session from your phone or claude.ai/code.\nSends /remote-control.')}"><i></i>${M.remote ? 'RC ON' : 'RC'}</button>${M.remoteUrl ? `<a class="chip rcl" href="${esc(M.remoteUrl)}" target="_blank" rel="noopener" data-tip="Open this session on claude.ai/code">↗</a>` : ''}` : M.remote ? `<span class="chip rc on"><i></i>RC ON</span>${M.remoteUrl ? `<a class="chip rcl" href="${esc(M.remoteUrl)}" target="_blank" rel="noopener" data-tip="Open this session on claude.ai/code">↗</a>` : ''}` : '') : ''}
-    <button class="chip end" id="topEnd" data-tip="${esc(M.wrapped ? 'End this session (like /exit)' : 'End this session: it runs in a terminal the console can only watch, so it gets stopped')}">⏻ END</button>
     <span class="clock" id="clk">${clockStr()}</span>`;
   if ($('#topEng') && canSwap) $('#topEng').onclick = e => { e.stopPropagation(); toggleSwapPop(e.currentTarget); };
   if ($('#topFleet')) $('#topFleet').onclick = () => { const pn = $('#fleetPn'); if (pn){ pn.scrollIntoView({ block:'start', behavior: reduced ? 'auto' : 'smooth' }); if (!reduced) pn.animate([{ boxShadow:'0 0 0 2px var(--pc,#FFD84D)' }, { boxShadow:'0 0 0 0 transparent' }], { duration:900 }); } };
   if ($('#topRc')) $('#topRc').onclick = () => act('prompt', { text:'/remote-control' }).then(() => toast(M.remote ? 'Disconnecting Remote Control' : 'Starting Remote Control')).catch(e => toast(e.message));
-  $('#topEnd').onclick = e => endSession(SID || PID, e.currentTarget);
   if ($('#topUpd')) $('#topUpd').onclick = () => toast(eng.label + ' ' + F.update.latest + ' is installed · restart this session to use it');
   if ($('#topAlert')) $('#topAlert').onclick = () => setState(F.question ? 'question' : 'permission');
   renderSurf();
@@ -1540,22 +1558,33 @@ const SST = { starting:['STARTING','var(--cyan)','pulse'], awaiting_permission:[
 const HIVEJ = { running:'稼働', awaiting_permission:'承認', idle:'待機', starting:'起動', workflow:'編成', done:'完了' };
 const HIVEC = { running:'run', awaiting_permission:'ask', idle:'idle', starting:'start' };
 let sessView = 'list', sessSig = '', sessEnter = false;
+let armedEndId = null, armedEndSrc = null, endBusy = false;
 try { if (localStorage.getItem('terrain.sessions') === 'hive') sessView = 'hive'; } catch (e){}
 function setSessView(v){
   if (v === sessView) return;
   sessView = v; sessSig = ''; sessEnter = true;
   try { localStorage.setItem('terrain.sessions', v); } catch (e){}
   renderSessions();
+  if (armedEndId) requestAnimationFrame(() => drawEndTether(true));
 }
 const isSelectedSess = s => (s.id && s.id === SID) || String(s.pid) === String(SID) || s.pid === PID;
+const isArmedSess = s => !!armedEndId && (String(s.id || s.pid) === String(armedEndId) || String(s.pid) === String(armedEndId));
 function renderSessions(){
   const hive = sessView === 'hive';
+  if (armedEndId && !SESSIONS.some(isArmedSess)){ armedEndId = null; armedEndSrc = null; }
+  const curSess = SESSIONS.find(isSelectedSess) || null;
+  const curId = curSess ? String(curSess.id || curSess.pid) : String(SID || PID || '');
+  const headerArmed = !!armedEndId && armedEndSrc === 'header' && curId && String(armedEndId) === curId;
   // each session's number: its place in start order, so a cell keeps its number while it lives
   const nums = new Map(SESSIONS.slice().sort((a, b) => (a.startedAt || 0) - (b.startedAt || 0) || a.pid - b.pid).map((s, k) => [s.id || s.pid, k + 1]));
   const tip = s => s.title + '\n#' + String(nums.get(s.id || s.pid)).padStart(2, '0') + ' · ' + (s.engineLabel || s.engine || 'Claude Code') + ' · ' + s.repo + ' · pid ' + s.pid + (s.costUsd != null ? ' · $' + s.costUsd.toFixed(2) : '') + (s.contextPct != null ? ' · ctx ' + s.contextPct + '%' : '')
     + (s.engineSessions && s.engineSessions.length > 1 ? '\nlinked engines: ' + s.engineSessions.join(', ') : '')
     + (s.detached ? '\nruns in the background · open it in a terminal: cui attach ' + s.pid : s.wrapped ? '\nstarted with cui: the console can drive it' : '\nplain CLI: watch only') + (s.remote ? '\nRemote Control on' : '');
-  const head = `<div class="ph">Sessions <span class="jp">会話</span><span class="meta">${SESSIONS.length} LIVE · ${SESSIONS.filter(s => s.wrapped).length} LINKED</span><span class="svt"><button data-sv="list" class="${hive ? '' : 'on'}" data-tip="List">≡</button><button data-sv="hive" class="${hive ? 'on' : ''}" data-tip="Hive: one cell per session">⬡</button></span><button class="nbtn" id="newBtn" data-tip="Start a new session in the background.\nClosing this window doesn't stop it.">+ NEW</button></div>`;
+  const endTip = headerArmed
+    ? 'Click again to confirm ending the highlighted session · click anywhere else to cancel'
+    : (curSess && !curSess.wrapped ? 'End selected session (stops its terminal process)' : 'End selected session (click once to target, again to confirm)');
+  const head = `<div class="ph">Sessions <span class="jp">会話</span><span class="meta">${SESSIONS.length} LIVE · ${SESSIONS.filter(s => s.wrapped).length} LINKED</span><span class="svt"><button data-sv="list" class="${hive ? '' : 'on'}" data-tip="List">≡</button><button data-sv="hive" class="${hive ? 'on' : ''}" data-tip="Hive: one cell per session">⬡</button></span><button class="nbtn" id="newBtn" data-tip="Start a new session in the background.\nClosing this window doesn't stop it.">+ NEW</button><button class="ebtn${headerArmed ? ' armed' : ''}" id="endBtn" ${!curId || endBusy ? 'disabled' : ''} data-tip="${esc(endTip)}">${endBusy ? '…' : headerArmed ? '⏻ CONFIRM' : '⏻ END'}</button></div>`;
+  $('#sessions').classList.toggle('arming', !!armedEndId);
   if (hive) return renderHive(head, nums, tip);
   sessSig = '';
   const rows = SESSIONS.map(s => {
@@ -1566,24 +1595,29 @@ function renderSessions(){
       ? `<span class="eng-dots">${s.engineSessions.map(eid => `<i style="--dc:${esc(engineAccentOf(eid))}"></i>`).join('')}</span>` : '';
     const meta = [s.repo, s.costUsd != null ? '$' + s.costUsd.toFixed(2) : null, s.contextPct != null ? 'ctx ' + s.contextPct + '%' : null].filter(Boolean).join(' · ');
     const sid = s.id || String(s.pid);
-    return `<div class="srow${isSelectedSess(s) ? ' on' : ''}" data-sid="${esc(sid)}" data-pid="${s.pid}" style="--c:${sc};--ec:${esc(ec)}" data-tip="${esc(tip(s))}">
+    const armed = isArmedSess(s);
+    const rowArmedBtn = armed && armedEndSrc === 'row';
+    return `<div class="srow${isSelectedSess(s) ? ' on' : ''}${armed ? ' arm-del' : ''}" data-sid="${esc(sid)}" data-pid="${s.pid}" style="--c:${sc};--ec:${esc(ec)}" data-tip="${esc(tip(s))}">
       <i class="led ${st[2]}"></i>
       <div style="min-width:0"><div class="st1"><span class="eng-tag">${esc(s.engineShort || 'CLAUDE')}</span><span class="stt">${esc(s.title)}</span>${dots}</div><div class="st2">${esc(meta)}</div></div>
-      <button class="sx" data-end="${esc(sid)}" data-tip="End this session">✕</button>
+      <button class="sx${rowArmedBtn ? ' armed' : ''}" data-end="${esc(sid)}" data-tip="${rowArmedBtn ? 'Click again to end this session · click away to cancel' : 'End this session'}">${rowArmedBtn ? 'END?' : '✕'}</button>
       <div class="sr">${st[0]}<span>${s.detached ? '<em class="bgk">BACKGROUND</em>' : s.wrapped ? '<em class="lk">LINKED</em>' : 'WATCH'} · ${esc(ago(s.lastMs || s.startedAt))}</span></div></div>`;
   }).join('');
   const keep = $('#sessions .rows'), top = keep && !keep.classList.contains('hive') ? keep.scrollTop : 0;  // live updates must not move the list
-  $('#sessions').innerHTML = head + `<div class="rows">${rows || '<div class="empty" style="padding:6px 10px">No CLI sessions running</div>'}</div>`;
-  $('#sessions .rows').scrollTop = top;
+  $('#sessions').innerHTML = head + `<div class="rows">${rows || '<div class="empty" style="padding:6px 10px">No CLI sessions running</div>'}</div><svg id="endLine" class="end-line" aria-hidden="true"></svg>`;
+  const box = $('#sessions .rows');
+  box.scrollTop = top;
+  box.addEventListener('scroll', () => { if (armedEndId) drawEndTether(false); }, { passive:true });
   if (sessEnter && !reduced) $$('#sessions .srow').forEach((r, k) => r.animate([{ opacity:0, transform:'translateX(-16px)' }, { opacity:1, transform:'none' }], { duration:320, delay:k * 28, easing:EASE, fill:'backwards' }));
   sessEnter = false;
+  if (armedEndId) drawEndTether(false);
 }
 // the hive: hexagons in offset rows, newest first like the list. Redrawn only when something it shows
 // changes, so its breathing and blinking never restart; cells slide when sessions come and go.
 function renderHive(head, nums, tip){
-  const sig = JSON.stringify([SESSIONS.map(s => [s.id || s.pid, s.pid, s.engine, s.status, s.title, s.repo, s.wrapped, s.detached, s.remote, nums.get(s.id || s.pid)]), SID, PID]);
+  const sig = JSON.stringify([SESSIONS.map(s => [s.id || s.pid, s.pid, s.engine, s.status, s.title, s.repo, s.wrapped, s.detached, s.remote, nums.get(s.id || s.pid)]), SID, PID, armedEndId, armedEndSrc, endBusy]);
   const old = $('#sessions .hive');
-  if (old && sig === sessSig) return;
+  if (old && sig === sessSig){ if (armedEndId) drawEndTether(false); return; }
   sessSig = sig;
   const was = {}, wasSt = {}, wasSel = old && $('.hv.sel', old) ? $('.hv.sel', old).dataset.sid : null;
   if (old) for (const h of $$('.hv[data-sid]', old)){ was[h.dataset.sid] = h.getBoundingClientRect(); wasSt[h.dataset.sid] = h.dataset.st; }
@@ -1601,13 +1635,15 @@ function renderHive(head, nums, tip){
     const st = SST[s.status] || [String(s.status).toUpperCase(), 'var(--mag)', ''];
     const sc = s.status === 'running' || s.status === 'ready' ? ec : s.status === 'idle' ? `color-mix(in srgb, ${ec} 45%, var(--dim2))` : st[1];
     const sid = s.id || String(s.pid);
-    return `<button class="hv h-${HIVEC[s.status] || 'other'}${isSelectedSess(s) ? ' sel' : ''}${s.wrapped ? '' : ' watch'}" data-sid="${esc(sid)}" data-pid="${s.pid}" data-st="${esc(s.status)}" style="left:${x}px;top:${y}px;--c:${sc};--ec:${esc(ec)}" data-tip="${esc(tip(s) + '\n' + st[0])}">
-      <i class="hg"></i><i class="hb"></i><i class="hi"></i><b class="hn">${String(nums.get(s.id || s.pid)).padStart(2, '0')}</b><span class="hj">${HIVEJ[s.status] || '不明'}</span><span class="hr">${esc(s.repo)}</span>${s.remote ? '<span class="hrc"></span>' : ''}</button>`;
+    const armed = isArmedSess(s);
+    return `<button class="hv h-${HIVEC[s.status] || 'other'}${isSelectedSess(s) ? ' sel' : ''}${armed ? ' arm-del' : ''}${s.wrapped ? '' : ' watch'}" data-sid="${esc(sid)}" data-pid="${s.pid}" data-st="${esc(s.status)}" style="left:${x}px;top:${y}px;--c:${sc};--ec:${esc(ec)}" data-tip="${esc(tip(s) + '\n' + st[0] + (armed ? '\n● TARGETED TO END · click CONFIRM' : ''))}">
+      <i class="hg"></i><i class="hb"></i><i class="hi"></i><b class="hn">${String(nums.get(s.id || s.pid)).padStart(2, '0')}</b><span class="hj">${armed ? '終了' : (HIVEJ[s.status] || '不明')}</span><span class="hr">${esc(s.repo)}</span>${s.remote ? '<span class="hrc"></span>' : ''}</button>`;
   }).join('');
-  $('#sessions').innerHTML = head + `<div class="rows hive"><div class="hcells" style="height:${H}px">${html}</div></div>`;
+  $('#sessions').innerHTML = head + `<div class="rows hive"><div class="hcells" style="height:${H}px">${html}</div></div><svg id="endLine" class="end-line" aria-hidden="true"></svg>`;
   const box = $('#sessions .hive');
   box.scrollTop = top;
-  if (reduced){ sessEnter = false; return; }
+  box.addEventListener('scroll', () => { if (armedEndId) drawEndTether(false); }, { passive:true });
+  if (reduced){ sessEnter = false; if (armedEndId) drawEndTether(false); return; }
   $$('.hv', box).forEach((h, k) => {
     const sid = h.dataset.sid, w = sid && was[sid], now = h.getBoundingClientRect();
     if (sessEnter) h.animate([{ opacity:0, transform:'scale(.2) rotate(-60deg)' }, { opacity:1, transform:'none' }], { duration:460, delay:k * 38, easing:EASE, fill:'backwards' });
@@ -1627,6 +1663,7 @@ function renderHive(head, nums, tip){
     g.animate([{ opacity:.8, transform:'none' }, { opacity:0, transform:'scale(.2) rotate(60deg)' }], { duration:480, easing:'ease-in' }).onfinish = () => g.remove();
   }
   sessEnter = false;
+  if (armedEndId) drawEndTether(false);
 }
 const ago = ms => { if (!ms) return ''; const x = Math.max(0, (Date.now() - ms) / 1000); return x < 60 ? Math.round(x) + 's' : x < 3600 ? Math.round(x / 60) + 'm' : x < 86400 ? Math.round(x / 3600) + 'h' : Math.round(x / 86400) + 'd'; };
 
@@ -3435,20 +3472,92 @@ async function submitMenu(){
   } catch (e){ toast(e.message); }
 }
 
-/* ---- end a session: the first click arms the button, the second ends it ---- */
-async function endSession(id, btn){
-  if (!btn.classList.contains('armed')){
-    btn.classList.add('armed'); btn.dataset.was = btn.innerHTML; btn.innerHTML = btn.id === 'topEnd' ? '⏻ END · SURE?' : 'END?';
-    setTimeout(() => { if (btn.isConnected && btn.classList.contains('armed')){ btn.classList.remove('armed'); btn.innerHTML = btn.dataset.was; } }, 3000);
+/* ---- end a session: first click arms & tethers to the target cell/row (no timer); second click confirms; click away cancels ---- */
+function disarmEnd(){
+  if (!armedEndId) return;
+  armedEndId = null; armedEndSrc = null;
+  const el = $('#endLine'); if (el) el.innerHTML = '';
+  $('#sessions') && $('#sessions').classList.remove('arming');
+  renderSessions();
+}
+function drawEndTether(animate){
+  const svg = $('#endLine'), host = $('#sessions');
+  if (!svg || !host) return;
+  if (!armedEndId){ svg.innerHTML = ''; return; }
+  const src = armedEndSrc === 'row' ? $('#sessions .sx.armed') : $('#endBtn');
+  const tgt = $('#sessions .hv.arm-del, #sessions .srow.arm-del');
+  if (!src || !tgt){ svg.innerHTML = ''; return; }
+  const br = host.getBoundingClientRect();
+  const sr = src.getBoundingClientRect();
+  const tr = tgt.getBoundingClientRect();
+  const isHex = tgt.classList.contains('hv');
+  const rowsEl = $('#sessions .rows');
+  const rr = rowsEl ? rowsEl.getBoundingClientRect() : br;
+  // Anchor from the delete button straight to the highlighted hexagon (or row)
+  const x0 = armedEndSrc === 'row' ? (sr.left - br.left) : (sr.left + sr.width * 0.5 - br.left);
+  const y0 = armedEndSrc === 'row' ? (sr.top + sr.height * 0.5 - br.top) : (sr.bottom - br.top + 1);
+  const x1 = isHex ? (tr.left + tr.width * 0.5 - br.left) : (armedEndSrc === 'row' ? (tr.left + 12 - br.left) : (tr.left + tr.width * 0.5 - br.left));
+  const rawY1 = isHex ? (tr.top - br.top + 3) : (tr.top + tr.height * 0.5 - br.top);
+  const minY = rr.top - br.top + 2, maxY = rr.bottom - br.top - 2;
+  const y1 = Math.max(minY, Math.min(maxY, rawY1));
+
+  let d;
+  if (armedEndSrc === 'row'){
+    d = `M${f1(x0)} ${f1(y0)} L${f1(x1)} ${f1(y1)}`;
+  } else {
+    const dx = x1 - x0, dy = y1 - y0;
+    const yMid = Math.max(y0 + 7, y0 + Math.min(20, Math.max(8, dy * 0.38)));
+    if (Math.abs(dx) < 4 || dy <= 10){
+      d = `M${f1(x0)} ${f1(y0)} L${f1(x1)} ${f1(y1)}`;
+    } else {
+      const ch = Math.min(11, Math.abs(dx) * 0.45, Math.max(3, (yMid - y0) * 0.6), Math.max(3, (y1 - yMid) * 0.6));
+      const sx = dx > 0 ? 1 : -1;
+      d = `M${f1(x0)} ${f1(y0)} L${f1(x0)} ${f1(yMid - ch)} L${f1(x0 + sx * ch)} ${f1(yMid)} L${f1(x1 - sx * ch)} ${f1(yMid)} L${f1(x1)} ${f1(yMid + ch)} L${f1(x1)} ${f1(y1)}`;
+    }
+  }
+  svg.setAttribute('viewBox', `0 0 ${Math.max(1, Math.round(br.width))} ${Math.max(1, Math.round(br.height))}`);
+  svg.innerHTML = `<defs><filter id="endGlow" x="-40%" y="-40%" width="180%" height="180%"><feGaussianBlur stdDeviation="2.6" result="b"/><feMerge><feMergeNode in="b"/><feMergeNode in="SourceGraphic"/></feMerge></filter></defs>
+    <path class="el-glow" d="${d}" fill="none" stroke="rgba(255,42,42,.38)" stroke-width="5" stroke-linecap="round" stroke-linejoin="round"/>
+    <path class="el-base" d="${d}" fill="none" stroke="rgba(255,42,42,.62)" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/>
+    <path class="el-flow" d="${d}" fill="none" stroke="#FF6B6B" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" filter="url(#endGlow)"/>
+    <circle cx="${f1(x0)}" cy="${f1(y0)}" r="3.2" fill="#FF2A2A" stroke="#fff" stroke-width="1"/>
+    <circle class="el-ring" cx="${f1(x1)}" cy="${f1(y1)}" r="8" fill="none" stroke="#FF2A2A" stroke-width="1.5"/>
+    <path d="M${f1(x1)} ${f1(y1 - 5.5)} L${f1(x1 + 5.5)} ${f1(y1)} L${f1(x1)} ${f1(y1 + 5.5)} L${f1(x1 - 5.5)} ${f1(y1)} Z" fill="#FF2A2A" stroke="#fff" stroke-width="1.1" filter="url(#endGlow)"/>`;
+
+  if (animate && !reduced){
+    const base = $('.el-base', svg), flow = $('.el-flow', svg), glow = $('.el-glow', svg);
+    if (base && base.getTotalLength){
+      const len = Math.max(1, base.getTotalLength());
+      for (const el of [glow, base]){
+        if (!el) continue;
+        el.animate([{ strokeDasharray:`${len} ${len}`, strokeDashoffset:len }, { strokeDasharray:`${len} ${len}`, strokeDashoffset:0 }], { duration:260, easing:'cubic-bezier(.2,.75,.15,1)' });
+      }
+      if (flow) flow.animate([{ opacity:0 }, { opacity:0, offset:.55 }, { opacity:1 }], { duration:320, easing:'ease-out' });
+    }
+  }
+}
+async function endSession(id, src = 'header'){
+  const targetId = String(id || '');
+  if (!targetId || endBusy) return;
+  if (armedEndId !== targetId || armedEndSrc !== src){
+    armedEndId = targetId;
+    armedEndSrc = src;
+    renderSessions();
+    const tgt = $('#sessions .hv.arm-del, #sessions .srow.arm-del');
+    if (tgt) tgt.scrollIntoView({ block:'nearest', behavior: reduced ? 'auto' : 'smooth' });
+    requestAnimationFrame(() => drawEndTether(true));
     return;
   }
-  btn.classList.remove('armed'); btn.innerHTML = '…';
+  endBusy = true;
+  renderSessions();
   try {
-    const r = await fetch(`/api/session/${encodeURIComponent(id)}/end`, { method:'POST', headers:{ 'Content-Type':'application/json', 'X-CUI-Token':TOKEN }, body:'{}' });
+    const r = await fetch(`/api/session/${encodeURIComponent(targetId)}/end`, { method:'POST', headers:{ 'Content-Type':'application/json', 'X-CUI-Token':TOKEN }, body:'{}' });
     const j = await r.json().catch(() => ({}));
     if (!r.ok) throw new Error(j.error || 'Could not end that session');
+    armedEndId = null; armedEndSrc = null;
     toast(j.how === 'exit' ? 'Session ended' : 'Session stopped');
-  } catch (e){ toast(e.message); if (btn.isConnected) btn.innerHTML = btn.dataset.was || '✕'; }
+  } catch (e){ toast(e.message); armedEndId = null; armedEndSrc = null; }
+  finally { endBusy = false; renderSessions(); }
 }
 
 /* ---- start a session in the background ---- */
@@ -4068,6 +4177,7 @@ document.addEventListener('keydown', e => {
   const tag = (document.activeElement && document.activeElement.tagName) || '';
   const inInput = tag === 'INPUT' || tag === 'TEXTAREA';
   if ($('#swapPop').classList.contains('on')){ if (e.key === 'Escape'){ closeSwapPop(); return; } }
+  if (armedEndId && e.key === 'Escape'){ e.preventDefault(); disarmEnd(); return; }
   if ($('#newS').classList.contains('on')){
     if (e.key === 'Escape') closeNew();
     else if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)){ e.preventDefault(); startNew(); }
@@ -4886,6 +4996,7 @@ function selectSession(id){
   if (sid === SID && es && F) return;
   closeSwapPop();
   closeMcpModal();
+  if (armedEndId){ armedEndId = null; armedEndSrc = null; }
   stashPrompt(); promptDraftKey = null;
   const inp = $('#inp'); if (inp) inp.value = '';
   SID = sid;
@@ -4970,7 +5081,18 @@ $('#terrainDock').addEventListener('click', e => {
   }
 });
 
-$('#sessions').addEventListener('click', e => { if (e.target.closest('#newBtn')){ openNew(); return; } const sv = e.target.closest('[data-sv]'); if (sv){ setSessView(sv.dataset.sv); return; } const hv = e.target.closest('.hv'); if (hv){ if (hv.dataset.new) openNew(); else selectSession(hv.dataset.sid || hv.dataset.pid); return; } const x = e.target.closest('[data-end]'); if (x){ e.stopPropagation(); endSession(x.dataset.end, x); return; } const r = e.target.closest('.srow'); if (r) selectSession(r.dataset.sid || r.dataset.pid); });
+$('#sessions').addEventListener('click', e => {
+  if (e.target.closest('#newBtn')){ disarmEnd(); openNew(); return; }
+  if (e.target.closest('#endBtn')){ e.stopPropagation(); endSession(SID || PID, 'header'); return; }
+  const sv = e.target.closest('[data-sv]'); if (sv){ setSessView(sv.dataset.sv); return; }
+  const hv = e.target.closest('.hv'); if (hv){ if (hv.dataset.new){ disarmEnd(); openNew(); } else selectSession(hv.dataset.sid || hv.dataset.pid); return; }
+  const x = e.target.closest('[data-end]'); if (x){ e.stopPropagation(); endSession(x.dataset.end, 'row'); return; }
+  const r = e.target.closest('.srow'); if (r) selectSession(r.dataset.sid || r.dataset.pid);
+});
+document.addEventListener('click', e => {
+  if (armedEndId && !e.target.closest('#endBtn, .sx[data-end], [data-sv]')) disarmEnd();
+}, true);
+window.addEventListener('resize', () => { if (armedEndId) drawEndTether(false); });
 
 $('#rightRest').addEventListener('click', e => {
   if (e.target.closest('[data-mcpopen]')){ openMcpModal(); return; }

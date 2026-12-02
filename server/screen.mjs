@@ -148,22 +148,31 @@ export class Screen {
     const L = this.lines();
     let last = L.length - 1;
     while (last > 0 && !L[last]) last--;
-    // Collect footer region (last ~5 non-empty lines, ignoring status line / shortcuts chrome)
+    // Collect footer region (last ~5 non-empty lines)
     const tailRows = [];
     for (let i = last; i >= Math.max(0, last - 6) && tailRows.length < 5; i--) {
       const t = L[i].trim();
       if (t) tailRows.unshift({ row: i, text: t });
     }
-    const footer = tailRows.map(x => x.text).join(' ');
+    // Only consider lines at/below the last horizontal rule as footer hints so words like "confirming"
+    // inside a multi-line user prompt box can never trigger dialog detection.
+    let lastRuleRow = -1;
+    for (let i = last; i >= Math.max(0, last - 12); i--) {
+      if (/^[─╌━═]{8,}$/.test(L[i].trim())) { lastRuleRow = i; break; }
+    }
+    const footerRows = lastRuleRow >= 0 && lastRuleRow < last
+      ? tailRows.filter(x => x.row > lastRuleRow)
+      : tailRows;
+    const footer = footerRows.map(x => x.text).join(' ');
     // Never treat slash-command autocomplete dropdowns as modal dialogs
     if (/tab Complete/i.test(footer)) return null;
-    const isDialogFooter = /Esc to cancel|Enter to (select|confirm|approve)|Esc: cancel|↑\/↓ to navigate|\(y\/n\)|y to allow|confirm|enter Actions|enter Select|enter Confirm|esc Exit|esc Cancel|←\/→ Action|↑\/↓ Navigate/i.test(footer);
-    if (!isDialogFooter) return null;
+    const DIALOG_FOOTER_RE = /(?:Esc(?:ape)?\s*(?:to\s+cancel|:\s*cancel|\s+Exit|\s+Cancel)|Enter\s+to\s+(?:select|confirm|approve)|enter\s+(?:Actions|Select|Confirm)|↑\/↓\s*(?:to\s+navigate|Navigate)|←\/→\s*Action|\(y\/n\)|y\s+to\s+allow)/i;
+    if (!DIALOG_FOOTER_RE.test(footer)) return null;
 
     // Identify the footer start row so we don't parse footer text as options or body
     let footRow = last;
-    for (const r of tailRows) {
-      if (/Keyboard:|Esc to cancel|Enter to|Esc: cancel|↑\/↓|←\/→|esc Exit|esc Cancel|\? for shortcuts|◆\s*terrain/i.test(r.text)) {
+    for (const r of footerRows) {
+      if (/Keyboard:|Esc(?:ape)?\s*(?:to\s+cancel|:\s*cancel|\s+Exit|\s+Cancel)|Enter\s+to|enter\s+(?:Actions|Select|Confirm)|↑\/↓|←\/→|\? for shortcuts|◆\s*terrain/i.test(r.text)) {
         footRow = Math.min(footRow, r.row);
       }
     }
@@ -203,10 +212,17 @@ export class Screen {
       for (let i = scanEnd; i >= Math.max(0, scanEnd - 24); i--) {
         const gm = L[i].match(/^\s*([❯›▸>])\s+\S/);
         if (gm) {
-          // Ignore the main prompt input line (which sits directly between ──── borders)
-          const above = i > 0 ? L[i - 1].trim() : '';
-          const below = i + 1 < L.length ? L[i + 1].trim() : '';
-          if (gm[1] === '>' && /^[─╌━═]{8,}$/.test(above) && /^[─╌━═]{8,}$/.test(below)) continue;
+          // Ignore the main CLI prompt input box (1-line or multi-line wrapped prompt between ──── rules)
+          if (gm[1] === '>') {
+            const above = i > 0 ? L[i - 1].trim() : '';
+            if (/^[─╌━═]{8,}$/.test(above)) {
+              let hasBottomRule = false;
+              for (let j = i + 1; j < Math.min(L.length, i + 16); j++) {
+                if (/^[─╌━═]{8,}$/.test(L[j].trim())) { hasBottomRule = true; break; }
+              }
+              if (hasBottomRule) continue;
+            }
+          }
           sel = i; glyph = gm[1]; break;
         }
       }

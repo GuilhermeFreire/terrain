@@ -108,7 +108,7 @@ function stream(req, res, url) {
   let lastPid = initial ? initial.pid : null;
   const sendState = () => {
     const ss = subKey ? hub.get(subKey) : null;
-    if (!ss) return out('gone', { id: subKey });
+    if (!ss) return hub.restartingLogicals.has(subKey) ? null : out('gone', { id: subKey });
     const view = ss.view();
     const ev = ss.allEvents();
     // If the logical session swapped to a different underlying engine process, reset diff baseline
@@ -140,6 +140,7 @@ async function handler(req, res) {
       if (p === '/api/fleet/brain') { if (!tokenOk(url.searchParams.get('t'))) return send(res, 401, 'token'); return send(res, 200, await fleetBrain()); }
       if (p === '/api/fleet') { if (!tokenOk(url.searchParams.get('t'))) return send(res, 401, 'token'); return send(res, 200, await fleetView(url.searchParams.get('fresh') === '1')); }
       if (p === '/api/folders') { if (!tokenOk(url.searchParams.get('t'))) return send(res, 401, 'token'); return send(res, 200, hub.folders()); }
+      if (p === '/api/sessions/closed') { if (!tokenOk(url.searchParams.get('t'))) return send(res, 401, 'token'); return send(res, 200, hub.closedSessions()); }
       if (p === '/api/engines') { if (!tokenOk(url.searchParams.get('t'))) return send(res, 401, 'token'); return send(res, 200, listPublicEngines()); }
       const gm = p.match(/^\/api\/session\/([\w-]+)\/mcp$/);
       if (gm) {
@@ -190,10 +191,11 @@ async function handler(req, res) {
     }
     if (p === '/api/sessions/new') return send(res, 200, await hub.launch(await readBody(req)));
     if (p === '/api/fleet/reply') return send(res, 200, await fleetReply(await readBody(req)));
-    const m = p.match(/^\/api\/session\/([\w-]+)\/(prompt|key|answer|menu|html|file|end|swap|mcp)$/);
+    const m = p.match(/^\/api\/session\/([\w-]+)\/(prompt|key|answer|menu|html|file|end|swap|restart|mcp)$/);
     if (!m) return send(res, 404, { error: 'not found' });
     const body = await readBody(req);
     if (m[2] === 'swap') return send(res, 200, await hub.swap(m[1], body));
+    if (m[2] === 'restart') return send(res, 200, await hub.restart(m[1]));
     const s = hub.get(m[1]);
     if (!s) return send(res, 404, { error: 'That session has ended.' });
     if (m[2] === 'prompt') await s.prompt(body.text);

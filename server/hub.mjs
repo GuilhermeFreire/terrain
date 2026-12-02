@@ -1112,7 +1112,8 @@ export class Hub extends EventEmitter {
     this.sessions = new Map();       // pid -> Session
     this.byLogical = new Map();      // logicalId -> active Session
     this.carriedByLogical = new Map(); // logicalId -> carried snapshot across an active swap
-    this.parkingPids = new Set();    // old PIDs being gracefully stopped during a swap
+    this.parkingPids = new Set();    // old PIDs being gracefully stopped during a swap or restart
+    this.restartingLogicals = new Set(); // logicalIds mid-restart so SSE doesn't jump away
     this.injections = [];
     this.seq = 0;
     this.timers = new Map();
@@ -1209,12 +1210,23 @@ export class Hub extends EventEmitter {
       if (!s.conn) { s.attach(w); this.changed(s); this.listChanged(); }
     }
 
-    // 4) Prune exited processes (keep logical record intact on disk)
+    // 4) Prune exited processes (keep logical record intact on disk for resurrection)
     for (const [pid, s] of this.sessions) {
       if (!seen.has(pid)) {
         if (s.conn) s.conn.destroy();
         this.sessions.delete(pid);
-        if (this.byLogical.get(s.logicalId) === s) this.byLogical.delete(s.logicalId);
+        const wasActive = this.byLogical.get(s.logicalId) === s;
+        if (wasActive) {
+          this.byLogical.delete(s.logicalId);
+          this.logicals.markClosed(s.logicalId, {
+            engineId: s.engine.id,
+            sessionId: s.sessionId,
+            title: s.title || s.carriedTitle || s.peeked || s.reg.name || null,
+            cwd: s.cwd,
+            mode: s.permissionMode || 'default',
+            transcriptPath: s.file,
+          });
+        }
         this.parkingPids.delete(pid);
         this.listChanged();
       }
@@ -1391,6 +1403,115 @@ export class Hub extends EventEmitter {
       engine: target.id,
       resuming: !!resumeId,
     };
+  }
+
+  // Restart a live session in-place (stops the old process cleanly, then relaunches with --resume <sessionId>
+  // under the same logicalId so MCP configs, CLI updates, and env changes take effect immediately).
+  async restart(idOrPid) {
+    const s = this.get(idOrPid);
+    if (!s) throw new Error('That session has ended.');
+    s.poll();
+    const logicalId = s.logicalId;
+    const engineId = s.engine.id;
+    const cwd = s.cwd;
+    const mode = s.permissionMode || 'default';
+    const title = s.title || s.carriedTitle || s.peeked || s.reg.name || null;
+    const logical = this.logicals.get(logicalId);
+    const ref = logical && logical.engines && logical.engines[engineId];
+    const resumeId = s.sessionId || (s.reg && s.reg.sessionId) || (ref && ref.sessionId) || null;
+    const oldPid = s.pid;
+
+    // Preserve any cross-engine carried history if present
+    if (s.carriedEvents.length) {
+      this.carriedByLogical.set(logicalId, {
+        events: s.carriedEvents,
+        touched: s.carriedTouched,
+        title,
+        linesAdded: s.linesAdded,
+        linesRemoved: s.linesRemoved,
+      });
+    }
+    this.logicals.updateEngineRef(logicalId, engineId, {
+      sessionId: resumeId,
+      transcriptPath: s.file,
+      title: title || undefined,
+      mode,
+    });
+
+    // Park old PID so scan() does not race while stopping it, then stop it so conversation locks release cleanly
+    this.parkingPids.add(oldPid);
+    this.restartingLogicals.add(logicalId);
+    try {
+      try {
+        await s.end();
+      } catch (e) {
+        this.parkingPids.delete(oldPid);
+        throw e;
+      }
+      if (this.byLogical.get(logicalId) === s) this.byLogical.delete(logicalId);
+      this.sessions.delete(oldPid);
+      this.parkingPids.delete(oldPid);
+      // Brief settle so lockfiles/sockets are fully released before resuming
+      await sleep(250);
+
+      const launched = await this.launch({ cwd, mode, engine: engineId, resumeId, logicalId });
+      for (let i = 0; i < 25 && !this.byLogical.has(logicalId); i++) {
+        await sleep(120);
+        this.scan();
+      }
+      const next = this.byLogical.get(logicalId);
+      if (next) this.changed(next);
+      this.listChanged();
+      return {
+        logicalId,
+        wrapperPid: launched.wrapperPid,
+        pid: next ? next.pid : null,
+        engine: engineId,
+        resumed: !!resumeId,
+        sessionId: resumeId,
+      };
+    } finally {
+      this.restartingLogicals.delete(logicalId);
+    }
+  }
+
+  // Recently closed sessions that can be resurrected via --resume
+  closedSessions(limit = 12) {
+    const out = [];
+    const seen = new Set();
+    for (const rec of this.logicals.logicals.values()) {
+      if (!rec || !rec.id || this.byLogical.has(rec.id)) continue;
+      const engId = rec.activeEngine || Object.keys(rec.engines || {})[0];
+      if (!engId) continue;
+      const ref = rec.engines && rec.engines[engId];
+      if (!ref || !ref.sessionId) continue;
+      const dedupeKey = `${engId}:${ref.sessionId}`;
+      if (seen.has(dedupeKey)) continue;
+      seen.add(dedupeKey);
+      const cwd = rec.cwd || HOME;
+      try { if (!fs.statSync(cwd).isDirectory()) continue; } catch { continue; }
+      let eng;
+      try { eng = getEngine(engId); } catch { continue; }
+      let title = rec.title;
+      if (!title && eng.peekTitle) {
+        try { title = eng.peekTitle({ sessionId: ref.sessionId, cwd, file: ref.transcriptPath }); } catch {}
+      }
+      out.push({
+        logicalId: rec.id,
+        sessionId: ref.sessionId,
+        engine: eng.id,
+        engineLabel: eng.label,
+        engineShort: eng.shortLabel,
+        engineAccent: eng.theme.accent,
+        title: title || path.basename(cwd) || 'Untitled session',
+        cwd: tilde(cwd),
+        repo: path.basename(cwd) || tilde(cwd),
+        mode: rec.mode || 'default',
+        closedAt: rec.closedAt || ref.lastActiveAt || rec.updatedAt || rec.startedAt || 0,
+      });
+    }
+    out.sort((a, b) => (b.closedAt || 0) - (a.closedAt || 0));
+    return out.slice(0, limit);
   }
 
   folders() {

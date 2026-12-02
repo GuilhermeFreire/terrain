@@ -1138,6 +1138,25 @@ body.fm-on #app *,body.fm-on #app *::before,body.fm-on #app *::after{animation-p
 @keyframes endLockRing{0%{opacity:.95;transform:scale(.65)}100%{opacity:0;transform:scale(1.9)}}
 #sessions .ph .nbtn{flex:none;margin-left:8px;padding:3px 6px;border:1px solid var(--green);font:700 11px/1 var(--cond);letter-spacing:.16em;color:var(--green)}
 #sessions .ph .nbtn:hover{background:rgba(var(--accent-rgb),.12)}
+#sessions .ph .rbtn{flex:none;margin-left:5px;padding:3px 6px;border:1px solid rgba(53,208,255,.45);font:700 11px/1 var(--cond);letter-spacing:.14em;color:var(--cyan);cursor:pointer;transition:background .15s,border-color .15s,color .15s}
+#sessions .ph .rbtn:hover{border-color:var(--cyan);color:#fff;background:rgba(53,208,255,.16)}
+#sessions .ph .rbtn:disabled{opacity:.35;pointer-events:none}
+#sessions .ph .rbtn .ri{display:inline-block}
+#sessions .ph .rbtn.busy .ri{animation:spin360 .9s linear infinite}
+@keyframes spin360{from{transform:rotate(0deg)}to{transform:rotate(-360deg)}}
+#newS .nsclosed{border-top:1px dashed rgba(151,160,177,.28);padding:10px 14px 12px;background:rgba(0,0,0,.22)}
+#newS .nsch{display:flex;align-items:baseline;gap:8px;margin-bottom:7px;font:700 10.5px/1 var(--cond);letter-spacing:.16em;color:var(--dim);text-transform:uppercase}
+#newS .nsch .jp{order:-1;font:600 15px/1 var(--jp);color:var(--cyan);letter-spacing:.08em}
+#newS .nsch span{margin-left:auto;color:var(--dim2);font-weight:500}
+#newS .nscl{display:grid;gap:5px;max-height:185px;overflow-y:auto;scrollbar-width:thin}
+#newS .nsr{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:8px;align-items:center;padding:6px 8px;border:1px solid rgba(151,160,177,.18);background:rgba(4,10,20,.68)}
+#newS .nsr:hover{border-color:rgba(53,208,255,.45);background:rgba(53,208,255,.06)}
+#newS .nsr .t1{display:flex;align-items:center;gap:6px;min-width:0}
+#newS .nsr .tt{font:600 13.5px/1.2 var(--cond);letter-spacing:.03em;color:var(--cream);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+#newS .nsr .t2{margin-top:2px;font:11px/1.3 var(--mono);color:var(--dim);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+#newS .nsr button{flex:none;padding:4px 8px;border:1px solid rgba(53,208,255,.55);background:rgba(53,208,255,.08);font:700 10.5px/1 var(--cond);letter-spacing:.14em;color:var(--cyan);cursor:pointer}
+#newS .nsr button:hover{background:rgba(53,208,255,.22);color:#fff}
+#newS .nsr button:disabled{opacity:.5;pointer-events:none}
 .sr em.bgk{font-style:normal;color:var(--cyan)}
 #newS{display:none;position:fixed;inset:0;z-index:200;background:rgba(2,4,8,.66);align-items:flex-start;justify-content:center;padding:12vh 16px 0}
 #newS.on{display:flex}
@@ -1558,7 +1577,7 @@ const SST = { starting:['STARTING','var(--cyan)','pulse'], awaiting_permission:[
 const HIVEJ = { running:'稼働', awaiting_permission:'承認', idle:'待機', starting:'起動', workflow:'編成', done:'完了' };
 const HIVEC = { running:'run', awaiting_permission:'ask', idle:'idle', starting:'start' };
 let sessView = 'list', sessSig = '', sessEnter = false;
-let armedEndId = null, armedEndSrc = null, endBusy = false;
+let armedEndId = null, armedEndSrc = null, endBusy = false, restartBusy = false;
 try { if (localStorage.getItem('terrain.sessions') === 'hive') sessView = 'hive'; } catch (e){}
 function setSessView(v){
   if (v === sessView) return;
@@ -1583,7 +1602,8 @@ function renderSessions(){
   const endTip = headerArmed
     ? 'Click again to confirm ending the highlighted session · click anywhere else to cancel'
     : (curSess && !curSess.wrapped ? 'End selected session (stops its terminal process)' : 'End selected session (click once to target, again to confirm)');
-  const head = `<div class="ph">Sessions <span class="jp">会話</span><span class="meta">${SESSIONS.length} LIVE · ${SESSIONS.filter(s => s.wrapped).length} LINKED</span><span class="svt"><button data-sv="list" class="${hive ? '' : 'on'}" data-tip="List">≡</button><button data-sv="hive" class="${hive ? 'on' : ''}" data-tip="Hive: one cell per session">⬡</button></span><button class="nbtn" id="newBtn" data-tip="Start a new session in the background.\nClosing this window doesn't stop it.">+ NEW</button><button class="ebtn${headerArmed ? ' armed' : ''}" id="endBtn" ${!curId || endBusy ? 'disabled' : ''} data-tip="${esc(endTip)}">${endBusy ? '…' : headerArmed ? '⏻ CONFIRM' : '⏻ END'}</button></div>`;
+  const restartTip = 'Restart selected session & resume its conversation (reloads MCPs, hooks, and config)';
+  const head = `<div class="ph">Sessions <span class="jp">会話</span><span class="meta">${SESSIONS.length} LIVE · ${SESSIONS.filter(s => s.wrapped).length} LINKED</span><span class="svt"><button data-sv="list" class="${hive ? '' : 'on'}" data-tip="List">≡</button><button data-sv="hive" class="${hive ? 'on' : ''}" data-tip="Hive: one cell per session">⬡</button></span><button class="nbtn" id="newBtn" data-tip="Start a new session in the background.\nClosing this window doesn't stop it.">+ NEW</button><button class="rbtn${restartBusy ? ' busy' : ''}" id="restartBtn" ${!curId || endBusy || restartBusy ? 'disabled' : ''} data-tip="${esc(restartTip)}"><span class="ri">⟲</span></button><button class="ebtn${headerArmed ? ' armed' : ''}" id="endBtn" ${!curId || endBusy || restartBusy ? 'disabled' : ''} data-tip="${esc(endTip)}">${endBusy ? '…' : headerArmed ? '⏻ CONFIRM' : '⏻ END'}</button></div>`;
   $('#sessions').classList.toggle('arming', !!armedEndId);
   if (hive) return renderHive(head, nums, tip);
   sessSig = '';
@@ -1615,7 +1635,7 @@ function renderSessions(){
 // the hive: hexagons in offset rows, newest first like the list. Redrawn only when something it shows
 // changes, so its breathing and blinking never restart; cells slide when sessions come and go.
 function renderHive(head, nums, tip){
-  const sig = JSON.stringify([SESSIONS.map(s => [s.id || s.pid, s.pid, s.engine, s.status, s.title, s.repo, s.wrapped, s.detached, s.remote, nums.get(s.id || s.pid)]), SID, PID, armedEndId, armedEndSrc, endBusy]);
+  const sig = JSON.stringify([SESSIONS.map(s => [s.id || s.pid, s.pid, s.engine, s.status, s.title, s.repo, s.wrapped, s.detached, s.remote, nums.get(s.id || s.pid)]), SID, PID, armedEndId, armedEndSrc, endBusy, restartBusy]);
   const old = $('#sessions .hive');
   if (old && sig === sessSig){ if (armedEndId) drawEndTether(false); return; }
   sessSig = sig;
@@ -3560,6 +3580,31 @@ async function endSession(id, src = 'header'){
   finally { endBusy = false; renderSessions(); }
 }
 
+/* ---- restart a session in-place: stops the CLI and relaunches with --resume <sessionId> ---- */
+async function restartSession(id){
+  const targetId = String(id || '');
+  if (!targetId || restartBusy || endBusy) return;
+  restartBusy = true;
+  renderSessions();
+  toast(`Restarting ${curEngine().label} & resuming session…`);
+  try {
+    const r = await fetch(`/api/session/${encodeURIComponent(targetId)}/restart`, {
+      method:'POST', headers:{ 'Content-Type':'application/json', 'X-CUI-Token':TOKEN }, body:'{}',
+    });
+    const j = await r.json().catch(() => ({}));
+    if (!r.ok) throw new Error(j.error || 'Could not restart that session');
+    if (j.logicalId) SID = j.logicalId;
+    if (j.wrapperPid){
+      wantWrapper = j.wrapperPid;
+      clearTimeout(wantT);
+      wantT = setTimeout(() => { wantWrapper = null; }, 30000);
+      pickWanted();
+    }
+    toast(j.resumed ? 'Session restarted · conversation resumed' : 'Session restarted');
+  } catch (e){ toast(e.message); }
+  finally { restartBusy = false; renderSessions(); }
+}
+
 /* ---- start a session in the background ---- */
 let wantWrapper = null, wantT = null, nsMode = 'default', nsEngine = 'claude';
 const NS_MODES = [['default', 'Default', 'Whatever your settings say'], ['acceptEdits', 'Accept edits', 'File edits go through without asking'], ['plan', 'Plan', 'Plans first and changes nothing until you approve'], ['auto', 'Auto', 'Automatically approves safe actions']];
@@ -3578,10 +3623,29 @@ function openNew(){
     </div>
     <div class="nsn">Runs in the background, so closing this window or restarting the console won't stop it. To open it in a terminal: <code>cui attach &lt;pid&gt;</code></div>
     <div class="err" id="nsErr"></div>
-    <div class="nsa"><button class="btn ghost" id="nsNo">Cancel</button><button class="btn go" id="nsGo">Start ⌘⏎</button></div></div>`;
+    <div class="nsa"><button class="btn ghost" id="nsNo">Cancel</button><button class="btn go" id="nsGo">Start ⌘⏎</button></div>
+    <div class="nsclosed" id="nsClosed"><div class="nsch"><span class="jp">蘇生</span>Recently closed<span>loading…</span></div></div></div>`;
   el.classList.add('on');
   const dir = $('#nsDir'); dir.focus(); dir.select();
   fetch('/api/folders?t=' + TOKEN).then(r => r.json()).then(list => { const dl = $('#nsDirs'); if (dl) dl.innerHTML = list.map(p => `<option value="${esc(p)}"></option>`).join(''); }).catch(() => {});
+  fetch('/api/sessions/closed?t=' + TOKEN, { cache:'no-store' }).then(r => r.json()).then(list => {
+    const host = $('#nsClosed'); if (!host || !el.classList.contains('on')) return;
+    if (!Array.isArray(list) || !list.length){
+      host.innerHTML = `<div class="nsch"><span class="jp">蘇生</span>Recently closed<span>0</span></div><div class="empty">No recently closed sessions yet. Ended sessions appear here so you can resurrect them anytime.</div>`;
+      return;
+    }
+    host.innerHTML = `<div class="nsch"><span class="jp">蘇生</span>Recently closed · resurrect<span>${list.length}</span></div>
+      <div class="nscl">${list.map((s, k) => `<div class="nsr">
+        <div style="min-width:0">
+          <div class="t1"><span class="eng-tag" style="--ec:${esc(s.engineAccent || '#39FF88')}">${esc(s.engineShort || s.engine.toUpperCase())}</span><span class="tt" title="${esc(s.title)}">${esc(s.title)}</span></div>
+          <div class="t2" title="${esc(s.cwd + ' · ' + s.sessionId)}">${esc(s.cwd)} · closed ${esc(ago(s.closedAt))} ago</div>
+        </div>
+        <button type="button" data-res="${k}" data-tip="Resume this session with --resume ${esc(s.sessionId)}">⟲ RESUME</button>
+      </div>`).join('')}</div>`;
+    $$('[data-res]', host).forEach(btn => {
+      btn.onclick = () => resurrectSession(list[+btn.dataset.res], btn);
+    });
+  }).catch(() => { const host = $('#nsClosed'); if (host) host.style.display = 'none'; });
   $$('#newS .engines button').forEach(b => {
     b.onclick = () => {
       nsEngine = b.dataset.e;
@@ -3612,6 +3676,28 @@ async function startNew(){
     wantT = setTimeout(() => { if (wantWrapper){ wantWrapper = null; toast(`${eng.label} is slow to start · see ~/.claude-ui/launches.log`); } }, 30000);
     pickWanted();
   } catch (e){ $('#nsErr').textContent = e.message; go.disabled = false; go.textContent = 'Start ⌘⏎'; }
+}
+async function resurrectSession(item, btn){
+  if (!item || (btn && btn.disabled)) return;
+  if (btn){ btn.disabled = true; btn.textContent = 'Resuming…'; }
+  $('#nsErr').textContent = '';
+  try {
+    const r = await fetch('/api/sessions/new', {
+      method:'POST', headers:{ 'Content-Type':'application/json', 'X-CUI-Token':TOKEN },
+      body: JSON.stringify({ cwd:item.cwd, mode:item.mode || 'default', engine:item.engine, resumeId:item.sessionId, logicalId:item.logicalId }),
+    });
+    const j = await r.json().catch(() => ({}));
+    if (!r.ok) throw new Error(j.error || `Could not resurrect ${item.title}`);
+    closeNew();
+    toast(`Resurrecting "${clipText(item.title, 36)}"…`);
+    wantWrapper = j.wrapperPid;
+    clearTimeout(wantT);
+    wantT = setTimeout(() => { if (wantWrapper){ wantWrapper = null; toast('Session is slow to resume · see ~/.claude-ui/launches.log'); } }, 30000);
+    pickWanted();
+  } catch (e){
+    $('#nsErr').textContent = e.message;
+    if (btn){ btn.disabled = false; btn.textContent = '⟲ RESUME'; }
+  }
 }
 // open the new session as soon as the server lists it
 function pickWanted(){
@@ -5083,6 +5169,7 @@ $('#terrainDock').addEventListener('click', e => {
 
 $('#sessions').addEventListener('click', e => {
   if (e.target.closest('#newBtn')){ disarmEnd(); openNew(); return; }
+  if (e.target.closest('#restartBtn')){ e.stopPropagation(); disarmEnd(); restartSession(SID || PID); return; }
   if (e.target.closest('#endBtn')){ e.stopPropagation(); endSession(SID || PID, 'header'); return; }
   const sv = e.target.closest('[data-sv]'); if (sv){ setSessView(sv.dataset.sv); return; }
   const hv = e.target.closest('.hv'); if (hv){ if (hv.dataset.new){ disarmEnd(); openNew(); } else selectSession(hv.dataset.sid || hv.dataset.pid); return; }
@@ -5230,7 +5317,7 @@ function renderMcpModal(){
       <div class="note">${cfgNote} Run <code>/mcp</code> or restart the session to connect &amp; complete OAuth sign-in.</div>
     </div>
     <div class="act">
-      ${F && F.meta && F.meta.wrapped ? '<button class="btn" data-mcprun="1" style="margin-right:auto">Run /mcp</button>' : ''}
+      ${F && F.meta && F.meta.wrapped ? '<button class="btn" data-mcprun="1">Run /mcp</button><button class="btn" data-mcprestart="1" style="margin-right:auto" data-tip="Restart this session &amp; resume its conversation to load newly added MCP servers">⟲ Restart session</button>' : ''}
       <button class="btn" data-mcpclose="1">Cancel</button>
       <button class="btn go" data-mcpsave="1" ${mcpSt.saving ? 'disabled' : ''}>${mcpSt.saving ? 'Saving…' : 'Save ⌘⏎'}</button>
     </div>
@@ -5345,6 +5432,10 @@ $('#mcpMod').addEventListener('click', e => {
     if (!needLink()) return;
     tfxStartMcpConnect({ name:(latest && latest.name) || TFX.lastMcpName || 'MCP BUS', transport:(latest && latest.transport) || 'http', detail:'/mcp · live handshake & OAuth', running:false, minDur:6400 });
     act('prompt', { text:'/mcp' }).then(() => toast('Sent /mcp to session')).catch(err => toast(err.message));
+  }
+  if (e.target.closest('[data-mcprestart]')){
+    closeMcpModal();
+    restartSession(SID || PID);
   }
 });
 

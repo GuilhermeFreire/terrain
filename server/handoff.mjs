@@ -177,6 +177,7 @@ export class LogicalStore {
       }
       rec.activeEngine = engineId;
       rec.updatedAt = Date.now();
+      rec.closedAt = null;
       if (cwd && !rec.cwd) rec.cwd = cwd;
       if (title && !rec.title) rec.title = title;
       const prev = rec.engines[engineId] || { engine: engineId };
@@ -198,8 +199,33 @@ export class LogicalStore {
     const prev = rec.engines[engineId] || { engine: engineId };
     rec.engines[engineId] = Object.assign(prev, patch, { engine: engineId, lastActiveAt: Date.now() });
     if (patch.title) rec.title = patch.title;
+    if (patch.mode) rec.mode = patch.mode;
     rec.updatedAt = Date.now();
     this.scheduleSave();
+    return rec;
+  }
+
+  markClosed(logicalId, { engineId, sessionId, title, cwd, mode, transcriptPath } = {}) {
+    const rec = this.logicals.get(logicalId);
+    if (!rec) return null;
+    const now = Date.now();
+    rec.closedAt = now;
+    rec.updatedAt = now;
+    if (title) rec.title = title;
+    if (cwd) rec.cwd = cwd;
+    if (mode) rec.mode = mode;
+    if (engineId) {
+      rec.activeEngine = engineId;
+      const prev = rec.engines[engineId] || { engine: engineId };
+      rec.engines[engineId] = {
+        engine: engineId,
+        sessionId: sessionId || prev.sessionId || null,
+        transcriptPath: transcriptPath || prev.transcriptPath || null,
+        wrapperPid: null,
+        lastActiveAt: now,
+      };
+    }
+    this.saveNow();
     return rec;
   }
 

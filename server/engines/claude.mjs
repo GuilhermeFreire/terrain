@@ -440,6 +440,14 @@ export const claudeEngine = {
   },
 
   onHook(s, h, ctx) {
+    // Subagent hooks carry agent_id or SubagentStart/SubagentStop: never let them overwrite the parent transcript or state
+    if (h.agent_id || h.hook_event_name === 'SubagentStart' || h.hook_event_name === 'SubagentStop') {
+      if (h.hook_event_name === 'SubagentStop' && h.agent_id) {
+        const ag = s.agents.find(a => a.agentId === h.agent_id && a.status === 'running');
+        if (ag) { ag.status = 'done'; ag.endMs = Date.now(); s.rev++; }
+      }
+      return null;
+    }
     if (h.transcript_path && h.transcript_path !== s.file) s.file = h.transcript_path;
     if (h.effort && h.effort.level) s.effort = h.effort.level;
     if (h.permission_mode) s.permissionMode = h.permission_mode;

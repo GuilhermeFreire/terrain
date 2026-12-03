@@ -4371,7 +4371,7 @@ const CAP = 4, TRAY_H = 30, GAP = 8, MAX_DYN = 8;
 const EASE = 'cubic-bezier(.2,.75,.15,1)';
 let paneOrder = ['map'], trayList = [], userFocus = null;
 let msgKey = null, msgSig = '', msgPinned = null, lastUserKey, lastBusy = null;
-const msgDismissed = new Set();
+const msgDismissed = new Set(), msgAutoFocused = new Set();
 let imgClosedAt = 0, imgSel = null, imgSig = '', imgNewest = null;
 const paneSeen = new Map();   // pane -> when it last got new content or your attention: ranks who stays visible
 const userMin = new Set();   // panes you minimized: they stay in the tray until you bring them back
@@ -4837,17 +4837,20 @@ function updatePanes(){
   if (!F) return;
   scanDyn();
   const busy = F.meta.status === 'busy' || !!F.permissionRequest || !!F.question;
+  const subRunning = (F.subagents || []).some(a => a.status === 'running' || a.status === 'waiting');
   const { user, asst } = turnInfo();
   const uk = user ? user.key : null, now = Date.now();
-  // a new prompt (from here or the terminal) closes the message and hands the big slot back to the map
-  if (lastUserKey !== undefined && uk !== lastUserKey){ msgPinned = null; userFocus = null; }
+  // Only a genuinely new user prompt resets focus and hands the big slot back to the map
+  const newUserTurn = lastUserKey !== undefined && uk !== lastUserKey;
+  if (newUserTurn){ msgPinned = null; userFocus = null; }
   lastUserKey = uk;
-  if (busy && lastBusy === false) userFocus = null;
   lastBusy = busy;
   let mk = msgPinned && F.transcript.some(e => e.key === msgPinned) ? msgPinned : null;
   if (!mk && !busy && asst && !msgDismissed.has(asst.key)) mk = asst.key;
   const fresh = mk && mk !== msgKey;
-  if (fresh){ userFocus = null; userMin.delete('msg'); paneSeen.set('msg', now); }
+  const shouldAutoFocusMsg = fresh && !subRunning && !msgAutoFocused.has(mk);
+  if (shouldAutoFocusMsg){ msgAutoFocused.add(mk); userFocus = null; userMin.delete('msg'); paneSeen.set('msg', now); }
+  else if (fresh){ paneSeen.set('msg', now); }
   const imgs = F.images || [], newest = imgs[imgs.length - 1];
   if (newest && newest.key !== imgNewest){ if (imgNewest !== null) userMin.delete('img'); imgNewest = newest.key; paneSeen.set('img', now); }
   const open = ['map'];
@@ -4858,7 +4861,19 @@ function updatePanes(){
   for (const id of [...userMin]) if (!open.includes(id)) userMin.delete(id);
   const avail = open.filter(p => !userMin.has(p));
   const rank = p => paneSeen.get(p) || (p === 'map' ? 1 : 2);
-  let focus = userFocus && avail.includes(userFocus) ? userFocus : mk && avail.includes('msg') ? 'msg' : avail.includes('map') ? 'map' : avail.slice().sort((a, b) => rank(b) - rank(a))[0];
+  const curFocus = paneOrder[0] && avail.includes(paneOrder[0]) ? paneOrder[0] : null;
+  // Subagents must never steal or flip main pane focus: keep the current focused pane stable while subagents run
+  let focus = userFocus && avail.includes(userFocus)
+    ? userFocus
+    : (subRunning && !newUserTurn && curFocus)
+      ? curFocus
+      : (shouldAutoFocusMsg && avail.includes('msg'))
+        ? 'msg'
+        : (!newUserTurn && curFocus && (curFocus !== 'msg' || mk))
+          ? curFocus
+          : (mk && avail.includes('msg') && !subRunning)
+            ? 'msg'
+            : avail.includes('map') ? 'map' : avail.slice().sort((a, b) => rank(b) - rank(a))[0];
   if (!focus){ focus = 'map'; userMin.delete('map'); }
   // the side column keeps the most recent three, in fixed places: tables and pages (newest first), map, images, message
   const spot = p => isDyn(p) ? -dSeq0(p) : { prog:1e6 - 1, map:1e6, img:1e6 + 1, msg:1e6 + 2 }[p];
@@ -5053,7 +5068,7 @@ function initPanes(){
 }
 function resetPanes(){
   paneOrder = ['map']; trayList = []; userFocus = null; msgKey = null; msgSig = ''; msgPinned = null; lastUserKey = undefined; lastBusy = null;
-  msgDismissed.clear(); imgClosedAt = 0; imgSel = null; imgSig = ''; imgNewest = null;
+  msgDismissed.clear(); msgAutoFocused.clear(); imgClosedAt = 0; imgSel = null; imgSig = ''; imgNewest = null;
   TBL.clear(); HTM.clear(); FIL.clear(); dOpen.clear(); scanned.clear(); paneSeen.clear(); userMin.clear(); tSort.clear(); hInfo.clear(); hProbe.clear(); fInfo.clear();
   progOpen = false; progShape = ''; progRows = 0; progKeys.clear(); PGT.clear();
   $$('#deck > .dpane').forEach(e => e.remove());

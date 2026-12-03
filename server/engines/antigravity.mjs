@@ -374,7 +374,7 @@ function closeStaleOpenTools(s, ms) {
     ev.rev++;
     s.mark(i);
     const ag = s.agents.find(a => a.toolId === ev.id);
-    if (ag && ag.status === 'running') { ag.status = 'done'; ag.endMs = ms || s.lastMs; }
+    if (ag && ag.status === 'running' && !ag.agentId) { ag.status = 'done'; ag.endMs = ms || s.lastMs; }
   }
 }
 
@@ -505,7 +505,13 @@ export const antigravityEngine = {
     const ts = ms ? hms(ms) : '';
     const idx = o.step_index != null ? o.step_index : s.events.length;
 
-    if (o.type === 'USER_INPUT') {
+    if (o.type === 'USER_INPUT' || o.type === 'SYSTEM_MESSAGE') {
+      const rawContent = String(o.content || '');
+      for (const sm of rawContent.matchAll(/sender=([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})/gi)) {
+        const ag = s.agents.find(a => a.agentId === sm[1] && a.status === 'running');
+        if (ag) { ag.status = 'done'; ag.endMs = ms || s.lastMs; s.rev++; }
+      }
+      if (o.type === 'SYSTEM_MESSAGE') return;
       closeStaleOpenTools(s, ms);
       const text = extractUserRequest(o.content);
       if (!text) return;
@@ -604,12 +610,29 @@ export const antigravityEngine = {
       s.mark(i);
       if (s.pending && (s.pending.toolId === ev.id || s.pending.tool === ev.name)) s.clearPending();
       const ag = s.agents.find(a => a.toolId === ev.id);
-      if (ag) { ag.status = isErr ? 'failed' : 'done'; ag.endMs = ms || s.lastMs; }
+      if (ag) {
+        const cidM = !isErr && ev.name === 'invoke_subagent' && String(o.content || '').match(/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})/i);
+        if (cidM) {
+          ag.agentId = cidM[1];
+        } else {
+          ag.status = isErr ? 'failed' : 'done';
+          ag.endMs = ms || s.lastMs;
+        }
+      }
     }
   },
 
   onHook(s, h, ctx) {
-    if (h.conversationId && h.conversationId !== s.sessionId) s.setSessionId(h.conversationId);
+    // Subagents spawned inside the same `agy` process inherit CUI_WRAPPER_PID but have their own
+    // conversationId. Never let a subagent hook hijack the parent session's sessionId, transcript, or busy/idle state!
+    if (s.sessionId && h.conversationId && h.conversationId !== s.sessionId) {
+      if (h.hookEventName === 'Stop') {
+        const ag = s.agents.find(a => a.agentId === h.conversationId && a.status === 'running');
+        if (ag) { ag.status = 'done'; ag.endMs = Date.now(); s.rev++; }
+      }
+      return {};
+    }
+    if (!s.sessionId && h.conversationId) s.setSessionId(h.conversationId);
     const tp = preferFullTranscript(h.transcriptPath);
     if (tp && tp !== s.file) switchTranscript(s, tp);
     if (h.modelName && h.modelName !== 'auto' && (!s.model || !s.model.includes(' '))) s.model = h.modelName;

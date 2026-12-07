@@ -5,6 +5,8 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Terrain · live</title>
 <link rel="stylesheet" href="/fonts/fonts.css">
+<link rel="stylesheet" href="/app/katex/katex.min.css">
+<script src="/app/katex/katex.min.js"></script>
 <style>
 :root{
   --bg:#04060c; --panel:rgba(7,12,22,.84); --panel2:#08101d;
@@ -686,6 +688,8 @@ body[data-state=update] #upd{display:flex}
 .mtext .mdl li{margin:5px 0}
 .mtext code{font-size:13.5px}
 .mtext pre.mdc{font-size:13px}
+.mtext .mdmath{margin:10px 0 14px;padding:12px 16px}
+.mtext .mdmath .katex{font-size:1.15em}
 .mtext .mdt table{font-size:13.5px}
 .mtext a{color:var(--cyan)}
 @container (max-width: 300px){ .mtext{font-size:12.5px;line-height:1.5} .mtext .mdh{font-size:12.5px} .mq{display:none} }
@@ -760,6 +764,16 @@ body.offline #offline{display:block}
 .mdl li{margin:2px 0}
 .mdl li.sub{margin-left:16px}
 pre.mdc{margin:6px 0 8px;padding:7px 9px;background:rgba(0,0,0,.45);border-left:2px solid var(--line2);font:12.5px/1.45 var(--mono);color:#D8DEE8;white-space:pre;overflow-x:auto}
+.katex{font-size:1.08em;color:#F6F2E6}
+.katex-error{color:#FFB07C!important}
+.mdh .katex,.mdt th .katex,.tp th .katex{text-transform:none;letter-spacing:0;font-weight:400;color:inherit}
+.mdt .katex,.tp .katex{font-size:1.02em}
+.mdmath{display:block;margin:7px 0 10px;padding:9px 12px;background:rgba(0,0,0,.38);border-left:2px solid rgba(var(--accent-rgb),.48);overflow-x:auto;overflow-y:hidden;text-align:center}
+.mdmath .katex-display{margin:0}
+.mdmath .katex{font-size:1.12em}
+.mdmath-blk{margin:6px 0 8px}
+.mdmath-raw{font-family:var(--mono);color:var(--accent-soft)}
+.pane.side .mdmath{padding:5px 8px;overflow:hidden}
 .mdt{overflow-x:auto;margin:6px 0 8px}
 .mdt table{border-collapse:collapse;font:12.5px/1.35 var(--mono)}
 .mdt th{font:700 11px/1.2 var(--cond);letter-spacing:.12em;text-transform:uppercase;color:var(--green);text-align:left;padding:5px 8px;border-bottom:1px solid var(--line2);white-space:nowrap}
@@ -1916,24 +1930,108 @@ function parseFileRef(raw){
   const clean = u.replace(/^file:\/\//i, '');
   return { clean, lineStart:l0, lineEnd:l1, label:l0 != null ? (l1 && l1 !== l0 ? `L${l0}–${l1}` : `L${l0}`) : '' };
 }
-function fileLinkBtn(label, href){
+function renderMath(tex, display){
+  const src = String(tex || '').trim();
+  if (!src) return '';
+  if (window.katex && typeof window.katex.renderToString === 'function'){
+    try {
+      return window.katex.renderToString(src, { displayMode:!!display, throwOnError:false, strict:false, trust:false });
+    } catch {}
+  }
+  return `<span class="mdmath-raw">${esc(src)}</span>`;
+}
+function isEscaped(s, i){
+  let n = 0;
+  for (let k = i - 1; k >= 0 && s[k] === '\\'; k--) n++;
+  return (n & 1) === 1;
+}
+function matchMathAt(s, i){
+  const n = s.length;
+  // \(...\) inline or \[...\] display
+  if (s[i] === '\\' && !isEscaped(s, i) && i + 1 < n && (s[i + 1] === '(' || s[i + 1] === '[')){
+    const display = s[i + 1] === '[', close = display ? ']' : ')';
+    for (let j = i + 2; j < n - 1; j++){
+      if (s[j] === '\\'){
+        if (s[j + 1] === close){
+          const tex = s.slice(i + 2, j);
+          return tex.trim() ? { end:j + 2, tex, display } : null;
+        }
+        j++;
+      }
+    }
+    return null;
+  }
+  if (s[i] !== '$' || isEscaped(s, i)) return null;
+  // $$...$$ display
+  if (s[i + 1] === '$'){
+    for (let j = i + 2; j < n - 1; j++){
+      if (s[j] === '\\'){ j++; continue; }
+      if (s[j] === '$' && s[j + 1] === '$'){
+        const tex = s.slice(i + 2, j);
+        return tex.trim() ? { end:j + 2, tex, display:true } : null;
+      }
+    }
+    return null;
+  }
+  // $...$ inline (currency-safe: no space after opener / before closer, no digit after closer, single-line)
+  if (i > 0 && /[A-Za-z0-9]/.test(s[i - 1])) return null;
+  if (i + 1 >= n || /\s/.test(s[i + 1])) return null;
+  for (let j = i + 1; j < n; j++){
+    if (s[j] === '\n') return null;
+    if (s[j] === '\\'){ j++; continue; }
+    if (s[j] === '$'){
+      if (j === i + 1 || /\s/.test(s[j - 1])) return null;
+      if (s[j + 1] === '$' || /\d/.test(s[j + 1] || '')) return null;
+      const tex = s.slice(i + 1, j);
+      if (/^\d/.test(tex) && /\s/.test(tex) && !/[\\^_=<>+*/|{}()]/.test(tex)) return null;
+      return { end:j + 1, tex, display:false };
+    }
+  }
+  return null;
+}
+function fileLinkBtn(label, href, rawTitle){
   const ref = parseFileRef(href);
-  const showLn = ref.label && !new RegExp(`(?:#L|:)${ref.lineStart}\\b`).test(label);
-  return `<button class="flink" data-fopen="${href}" data-title="${label}" data-tip="Open in a pane · ${ref.clean}${ref.label ? ' (' + ref.label + ')' : ''}">${label}${showLn ? `<span class="fln">${ref.label}</span>` : ''}</button>`;
+  const titleAttr = rawTitle != null ? rawTitle : label;
+  const showLn = ref.label && !new RegExp(`(?:#L|:)${ref.lineStart}\\b`).test(titleAttr);
+  return `<button class="flink" data-fopen="${href}" data-title="${titleAttr}" data-tip="Open in a pane · ${ref.clean}${ref.label ? ' (' + ref.label + ')' : ''}">${label}${showLn ? `<span class="fln">${ref.label}</span>` : ''}</button>`;
 }
 function inl(x){
-  return String(x).split(/(`[^`\n]+`)/).map(p => p.length > 1 && p[0] === '`' && p[p.length - 1] === '`' ? '<code>' + esc(p.slice(1, -1)) + '</code>'
-    : esc(p).replace(/\*\*([^*]+)\*\*/g, '<b>$1</b>').replace(/(^|[\s(])\*([^*\s][^*]*?)\*(?=[\s).,;:!?]|$)/g, '$1<i>$2</i>')
-      .replace(/!\[([^\]]*)\]\(([^)\s]+)\)/g, (m, alt, src) => `<button class="pchip mimg" data-imgname="${src.split('/').pop()}">▣ ${alt || 'image'} · ${src.split('/').pop()}</button>`)
-      .replace(HLINK_RE, (m, t, u) => pageTarget(u.replace(/&amp;/g, '&')) ? `<button class="hchip" data-dpane="h:${u}"><span>⧉ ${t}</span><span class="st"></span></button>` : m)
-      .replace(PLINK_RE, (m, t, u) => `<button class="hchip pgchip" data-dpane="prog" data-tip="${u}"><span>▰ ${t}</span><span class="st"></span></button>`)
-      .replace(/\[([^\]]+)\]\(((?!https?:)[^)\s]+(?:#L?\d+(?:-L?\d+)?|:\d+(?:-\d+)?))\)/gi, (m, t, u) => fileLinkBtn(t, u))
-      .replace(/\[([^\]]+)\]\(((?!https?:)[^)\s]+\.html?(?:[?#][^)\s]*)?)\)/gi, '<button class="hchip lite" data-hopen="$2" data-title="$1" data-tip="Open in a pane">⧉ $1</button>')
-      .replace(/\[([^\]]+)\]\((file:\/\/[^)\s]+)\)/gi, (m, t, u) => fileLinkBtn(t, u))
-      .replace(/\[([^\]]+)\]\((https?:[^)\s]+)\)/g, '<a href="$2" target="_blank" rel="noopener">$1</a>')
-      .replace(/\[([^\]]+)\]\(((?![a-z][a-z0-9+.-]*:|#)[^)\s]+\.[a-z0-9]{1,10}(?:#L?\d+(?:-L?\d+)?|:\d+(?:-\d+)?)?)\)/gi, (m, t, u) => fileLinkBtn(t, u))
-      // a bare address is clickable too (skipping links and tags made above)
-      .replace(/(<a\b[^>]*>[\s\S]*?<\/a>|<button\b[^>]*>[\s\S]*?<\/button>|<[^>]+>)|\b(https?:\/\/[^\s<]*[^\s<.,;:!?)\]'"])/g, (m, tag, u) => tag || `<a href="${u}" target="_blank" rel="noopener">${u}</a>`)).join('');
+  const stash = [];
+  const put = (html, raw) => { const k = stash.length; stash.push({ html, raw }); return '\uE000' + k + '\uE001'; };
+  const plain = s => s.replace(/\uE000(\d+)\uE001/g, (_, k) => esc(stash[+k].raw));
+  // 1) pull inline code spans out first so math / markdown never touch code
+  const noCode = String(x).replace(/[\uE000\uE001]/g, '').replace(/`([^`\n]+)`/g, (_, c) => put('<code>' + esc(c) + '</code>', c));
+  // 2) pull inline/display LaTeX math out before Markdown emphasis/links so *, _, \ stay intact
+  let noMath = '', i = 0;
+  while (i < noCode.length){
+    const ch = noCode[i];
+    if (ch === '$' || ch === '\\'){
+      const m = matchMathAt(noCode, i);
+      if (m){
+        const html = m.display ? `<span class="mdmath mdmath-blk">${renderMath(m.tex, true)}</span>` : renderMath(m.tex, false);
+        noMath += put(html, m.tex.trim());
+        i = m.end;
+        continue;
+      }
+    }
+    noMath += ch; i++;
+  }
+  // 3) standard inline Markdown formatting on plain prose (bold/italic/links can wrap math or code cleanly)
+  const formatted = esc(noMath)
+    .replace(/\*\*([^*]+)\*\*/g, '<b>$1</b>')
+    .replace(/(^|[\s(])\*([^*\s][^*]*?)\*(?=[\s).,;:!?]|$)/g, '$1<i>$2</i>')
+    .replace(/!\[([^\]]*)\]\(([^)\s]+)\)/g, (m, alt, src) => `<button class="pchip mimg" data-imgname="${src.split('/').pop()}">▣ ${alt || 'image'} · ${src.split('/').pop()}</button>`)
+    .replace(HLINK_RE, (m, t, u) => pageTarget(u.replace(/&amp;/g, '&')) ? `<button class="hchip" data-dpane="h:${u}"><span>⧉ ${t}</span><span class="st"></span></button>` : m)
+    .replace(PLINK_RE, (m, t, u) => `<button class="hchip pgchip" data-dpane="prog" data-tip="${u}"><span>▰ ${t}</span><span class="st"></span></button>`)
+    .replace(/\[([^\]]+)\]\(((?!https?:)[^)\s]+(?:#L?\d+(?:-L?\d+)?|:\d+(?:-\d+)?))\)/gi, (m, t, u) => fileLinkBtn(t, u, plain(t)))
+    .replace(/\[([^\]]+)\]\(((?!https?:)[^)\s]+\.html?(?:[?#][^)\s]*)?)\)/gi, (m, t, u) => `<button class="hchip lite" data-hopen="${u}" data-title="${plain(t)}" data-tip="Open in a pane">⧉ ${t}</button>`)
+    .replace(/\[([^\]]+)\]\((file:\/\/[^)\s]+)\)/gi, (m, t, u) => fileLinkBtn(t, u, plain(t)))
+    .replace(/\[([^\]]+)\]\((https?:[^)\s]+)\)/g, '<a href="$2" target="_blank" rel="noopener">$1</a>')
+    .replace(/\[([^\]]+)\]\(((?![a-z][a-z0-9+.-]*:|#)[^)\s]+\.[a-z0-9]{1,10}(?:#L?\d+(?:-L?\d+)?|:\d+(?:-\d+)?)?)\)/gi, (m, t, u) => fileLinkBtn(t, u, plain(t)))
+    // a bare address is clickable too (skipping links and tags made above)
+    .replace(/(<a\b[^>]*>[\s\S]*?<\/a>|<button\b[^>]*>[\s\S]*?<\/button>|<[^>]+>)|\b(https?:\/\/[^\s<]*[^\s<.,;:!?)\]'"])/g, (m, tag, u) => tag || `<a href="${u}" target="_blank" rel="noopener">${u}</a>`);
+  // 4) restore stashed code and KaTeX HTML
+  return formatted.replace(/\uE000(\d+)\uE001/g, (_, k) => stash[+k].html);
 }
 function mdTable(rows, startLine, hl0, hl1){
   const ov = (a, b) => hl0 != null && a <= hl1 && b >= hl0;
@@ -1951,7 +2049,7 @@ function md(src, opt = {}){
   const hl1 = opt.lineEnd != null ? opt.lineEnd : hl0;
   const ov = (a, b) => hl0 != null && a <= hl1 && b >= hl0;
   const hlAttr = (a, b) => ov(a, b) ? ` class="fhl" data-l0="${a}"` : '';
-  const isList = l => /^\s*([-*+]|\d+[.)])\s+/.test(l), isRow = l => /^\s*\|.*\|\s*$/.test(l);
+  const isList = l => /^\s*([-*+]|\d+[.)])\s+/.test(l), isRow = l => /^\s*\|.*\|\s*$/.test(l), isMathOpen = l => /^\s*(\$\$|\\\[)/.test(l);
   let out = '', i = 0, dk = 0;
   while (i < L.length){
     const l = L[i];
@@ -1967,6 +2065,33 @@ function md(src, opt = {}){
         out += `<pre class="mdc">${esc(b.map(x => x.txt).join('\n'))}</pre>`;
       }
       continue;
+    }
+    if (isMathOpen(l)){
+      const isBrk = /^\s*\\\[/.test(l);
+      const rest = l.replace(isBrk ? /^\s*\\\[/ : /^\s*\$\$/, '');
+      const closeEndRe = isBrk ? /^([\s\S]+?)\\\]\s*$/ : /^([\s\S]+?)\$\$\s*$/;
+      const closeLineRe = isBrk ? /\\\]\s*$/ : /\$\$\s*$/;
+      const s0 = i + 1;
+      const single = rest.match(closeEndRe);
+      if (single && single[1].trim()){
+        out += `<div class="mdmath${ov(s0, s0) ? ' fhl' : ''}"${ov(s0, s0) ? ` data-l0="${s0}"` : ''}>${renderMath(single[1], true)}</div>`;
+        i++; continue;
+      }
+      let j = i + 1;
+      while (j < L.length && !closeLineRe.test(L[j])) j++;
+      if (j < L.length){
+        const parts = [];
+        if (rest.trim()) parts.push(rest);
+        for (let k = i + 1; k < j; k++) parts.push(L[k]);
+        const tail = L[j].replace(closeLineRe, '');
+        if (tail.trim()) parts.push(tail);
+        const tex = parts.join('\n').trim();
+        const s1 = j + 1;
+        if (tex){
+          out += `<div class="mdmath${ov(s0, s1) ? ' fhl' : ''}"${ov(s0, s1) ? ` data-l0="${s0}"` : ''}>${renderMath(tex, true)}</div>`;
+          i = j + 1; continue;
+        }
+      }
     }
     const cap = opt.noCaps ? null : captionAt(L, i);
     if (cap){
@@ -2006,7 +2131,7 @@ function md(src, opt = {}){
     }
     if (!l.trim()){ i++; continue; }
     const s0 = i + 1, para = [];
-    while (i < L.length && L[i].trim() && !/^\s*```/.test(L[i]) && !/^#{1,6}\s/.test(L[i]) && !isList(L[i]) && !isRow(L[i]) && !/^\s*>/.test(L[i]) && (opt.noCaps || !CAP_RE.test(L[i]))) para.push(L[i++]);
+    while (i < L.length && L[i].trim() && !/^\s*```/.test(L[i]) && !isMathOpen(L[i]) && !/^#{1,6}\s/.test(L[i]) && !isList(L[i]) && !isRow(L[i]) && !/^\s*>/.test(L[i]) && (opt.noCaps || !CAP_RE.test(L[i]))) para.push(L[i++]);
     if (!para.length){ out += `<p${hlAttr(s0, s0)}>${inl(L[i++])}</p>`; continue; }
     out += `<p${hlAttr(s0, i)}>${inl(para.join('\n')).replace(/\n/g, '<br>')}</p>`;
   }
@@ -4389,7 +4514,24 @@ let dSeq = 0;
 const CAP_RE = /^\s*\*\*▣\s*(.+?)\s*\*\*\s*$/;
 const HLINK_RE = /\[▣\s*([^\]]+?)\s*\]\(([^)\s]+)\)/g;
 const isRowL = l => /^\s*\|.*\|\s*$/.test(l), isSepL = l => /^\s*\|?\s*:?-{2,}/.test(l);
-const cellsOf = r => r.trim().replace(/^\||\|$/g, '').split('|').map(c => c.trim());
+function cellsOf(r){
+  const s = String(r || '').trim().replace(/^\||\|$/g, '');
+  const out = [];
+  let cur = '', inCode = false;
+  for (let i = 0; i < s.length; i++){
+    const ch = s[i];
+    if (ch === '`' && !isEscaped(s, i)){ inCode = !inCode; cur += ch; continue; }
+    if (!inCode && (ch === '$' || ch === '\\')){
+      const m = matchMathAt(s, i);
+      if (m){ cur += s.slice(i, m.end); i = m.end - 1; continue; }
+      if (ch === '\\' && s[i + 1] === '|'){ cur += '|'; i++; continue; }
+    }
+    if (ch === '|' && !inCode){ out.push(cur.trim()); cur = ''; continue; }
+    cur += ch;
+  }
+  out.push(cur.trim());
+  return out;
+}
 // a "**▣ Title**" line with a table right under it (one blank line allowed)
 function captionAt(L, i){
   const m = L[i].match(CAP_RE); if (!m) return null;

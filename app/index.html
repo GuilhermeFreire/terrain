@@ -24,7 +24,7 @@
   --dot:'Doto','JetBrains Mono',monospace;
 }
 *{box-sizing:border-box}
-html,body{height:100%;margin:0;overflow:hidden;background:var(--bg);color:var(--cream)}
+html,body{height:100%;margin:0;overflow:hidden;overflow:clip;background:var(--bg);color:var(--cream)}
 body{font:13px/1.55 var(--plex);
   background:
     radial-gradient(1100px 640px at 50% 48%, rgba(var(--accent-rgb),.055), transparent 62%),
@@ -1531,7 +1531,7 @@ function renderTop(){
     ${rcCap ? (M.wrapped ? `<button class="chip rc${M.remote ? ' on' : ''}" id="topRc" data-tip="${esc(M.remote ? 'Remote Control is on: this session is reachable from claude.ai/code and your phone.\nClick to disconnect (sends /remote-control).' : 'Control this session from your phone or claude.ai/code.\nSends /remote-control.')}"><i></i>${M.remote ? 'RC ON' : 'RC'}</button>${M.remoteUrl ? `<a class="chip rcl" href="${esc(M.remoteUrl)}" target="_blank" rel="noopener" data-tip="Open this session on claude.ai/code">↗</a>` : ''}` : M.remote ? `<span class="chip rc on"><i></i>RC ON</span>${M.remoteUrl ? `<a class="chip rcl" href="${esc(M.remoteUrl)}" target="_blank" rel="noopener" data-tip="Open this session on claude.ai/code">↗</a>` : ''}` : '') : ''}
     <span class="clock" id="clk">${clockStr()}</span>`;
   if ($('#topEng') && canSwap) $('#topEng').onclick = e => { e.stopPropagation(); toggleSwapPop(e.currentTarget); };
-  if ($('#topFleet')) $('#topFleet').onclick = () => { const pn = $('#fleetPn'); if (pn){ pn.scrollIntoView({ block:'start', behavior: reduced ? 'auto' : 'smooth' }); if (!reduced) pn.animate([{ boxShadow:'0 0 0 2px var(--pc,#FFD84D)' }, { boxShadow:'0 0 0 0 transparent' }], { duration:900 }); } };
+  if ($('#topFleet')) $('#topFleet').onclick = () => { const pn = $('#fleetPn'); if (pn){ scrollWithin($('#right'), pn, { block:'start', pad:8 }); if (!reduced) pn.animate([{ boxShadow:'0 0 0 2px var(--pc,#FFD84D)' }, { boxShadow:'0 0 0 0 transparent' }], { duration:900 }); } };
   if ($('#topRc')) $('#topRc').onclick = () => act('prompt', { text:'/remote-control' }).then(() => toast(M.remote ? 'Disconnecting Remote Control' : 'Starting Remote Control')).catch(e => toast(e.message));
   if ($('#topUpd')) $('#topUpd').onclick = () => toast(eng.label + ' ' + F.update.latest + ' is installed · restart this session to use it');
   if ($('#topAlert')) $('#topAlert').onclick = () => setState(F.question ? 'question' : 'permission');
@@ -1865,6 +1865,26 @@ function renderFeed(){
   markFig();
   toBottom();
 }
+// Scroll an element inside a single scroll container without ever bubbling scrollIntoView to html/body
+function scrollWithin(box, el, opt = {}){
+  if (!box || !el) return;
+  const br = box.getBoundingClientRect(), er = el.getBoundingClientRect();
+  const block = opt.block || 'nearest';
+  const pad = opt.pad != null ? opt.pad : 12;
+  const behavior = opt.behavior || (reduced ? 'auto' : 'smooth');
+  const max = Math.max(0, box.scrollHeight - box.clientHeight);
+  const top = box.scrollTop + (er.top - br.top);
+  let target = null;
+  if (block === 'start'){
+    target = Math.max(0, Math.min(max, top - pad));
+  } else if (block === 'center'){
+    target = Math.max(0, Math.min(max, top - (box.clientHeight - er.height) / 2));
+  } else {
+    if (er.top < br.top + pad) target = Math.max(0, Math.min(max, top - pad));
+    else if (er.bottom > br.bottom - pad) target = Math.max(0, Math.min(max, box.scrollTop + (er.bottom - br.bottom) + pad));
+  }
+  if (target != null) box.scrollTo({ top:target, behavior });
+}
 // your messages, newest first: each click on ↥ YOU steps one further back while you're still looking
 let jumpAt = -1, jumpT = 0;
 function jumpToMine(){
@@ -1876,7 +1896,7 @@ function jumpToMine(){
   if (i < feedStart){ feedStart = Math.max(0, i - 10); fedKeys = []; $('#feed').innerHTML = ''; follow = false; renderFeed(); }
   const el = $(`#feed [data-i="${i}"]`); if (!el) return;
   follow = false; jumpAt = i; jumpT = Date.now();
-  el.scrollIntoView({ block:'start', behavior:reduced ? 'auto' : 'smooth' });
+  scrollWithin($('#feed'), el, { block:'start', pad:14 });
   if (!reduced) el.animate([{ boxShadow:'0 0 0 2px rgba(234,228,214,.9)', background:'rgba(234,228,214,.1)' }, { boxShadow:'0 0 0 0 transparent', background:'transparent' }], { duration:1400, easing:'ease-out' });
   $('#commsH .meta').firstChild.textContent = $('#commsH .meta').firstChild.textContent.replace('FOLLOWING ▾', 'SCROLLED UP');
 }
@@ -2369,7 +2389,7 @@ function renderPrompt(){
         e.preventDefault();
         on = (on + (e.key === 'ArrowDown' ? 1 : -1) + items.length) % items.length;
         items.forEach((x, j) => x.classList.toggle('on', j === on));
-        items[on] && items[on].scrollIntoView({ block:'nearest' });
+        items[on] && scrollWithin($('#palList'), items[on], { block:'nearest', pad:4, behavior:'auto' });
         return;
       }
       if (e.key === 'Tab' && !e.shiftKey){ e.preventDefault(); if (items[on] && items[on].dataset.n){ inp.value = items[on].dataset.n + ' '; setState(HOME, true); } return; }
@@ -3351,7 +3371,7 @@ function hlAt(pt, color){
 }
 function markRow(i, block){
   $$('.ev.hl').forEach(x => x.classList.remove('hl'));
-  const row = $(`#feed [data-i="${i}"]`); if (row){ row.classList.add('hl'); row.scrollIntoView({ block:block || 'nearest', behavior:reduced ? 'auto' : 'smooth' }); }
+  const row = $(`#feed [data-i="${i}"]`); if (row){ row.classList.add('hl'); scrollWithin($('#feed'), row, { block:block || 'nearest', pad:24 }); }
   $$('.tk.on').forEach(x => x.classList.remove('on')); const tk = $(`.tk[data-i="${i}"]`); if (tk) tk.classList.add('on');
 }
 // an event with a figure puts that figure on stage; any other event is shown where it happened on the map
@@ -3378,7 +3398,7 @@ function highlightPath(path){
   const idxs = []; F.transcript.forEach((ev, i) => { const r = evTarget[i]; if (r && r.kind === 'tower' && r.key === path) idxs.push(i); });
   $$('.ev.hl').forEach(x => x.classList.remove('hl'));
   idxs.forEach(i => { const row = $(`#feed [data-i="${i}"]`); if (row) row.classList.add('hl'); });
-  const first = idxs.length ? $(`#feed [data-i="${idxs[0]}"]`) : null; if (first) first.scrollIntoView({ block:'nearest', behavior:reduced ? 'auto' : 'smooth' });
+  const first = idxs.length ? $(`#feed [data-i="${idxs[0]}"]`) : null; if (first) scrollWithin($('#feed'), first, { block:'nearest', pad:24 });
   $$('.tw.hl').forEach(x => x.classList.remove('hl'));
   $$(`.tw[data-path="${CSS.escape(path)}"]`).forEach(t => t.classList.add('hl'));
   const tw = towers[path]; if (tw) hlAt(P(tw.u, tw.v, tw.ztop + 4), '#fff');
@@ -3689,7 +3709,7 @@ async function endSession(id, src = 'header'){
     armedEndSrc = src;
     renderSessions();
     const tgt = $('#sessions .hv.arm-del, #sessions .srow.arm-del');
-    if (tgt) tgt.scrollIntoView({ block:'nearest', behavior: reduced ? 'auto' : 'smooth' });
+    if (tgt) scrollWithin($('#sessions .rows'), tgt, { block:'nearest', pad:8 });
     requestAnimationFrame(() => drawEndTether(true));
     return;
   }

@@ -187,16 +187,95 @@ function repoInfo(cwd, kind, onReady) {
         .catch(() => { r.busy = false; r.at = Date.now(); r.counts = new Map(); flush(); });
     }
   }
-  if (isGit && now - r.hotAt > 300000) {
-    r.hotAt = now;
-    execFile('git', ['-C', cwd, 'log', '--since=14.days', '--name-only', '--format='], { maxBuffer: 64 << 20 }, (err, out) => {
-      if (err) return;
-      const c = new Map();
-      for (const f of out.split('\n')) if (f) c.set(f, (c.get(f) || 0) + 1);
-      r.hot = [...c].filter(([f]) => fs.existsSync(path.join(cwd, f))).sort((a, b) => b[1] - a[1]).slice(0, 9).map(([p, n]) => ({ path: p, commits: n, last: '14d' }));
-    });
-  }
   return r;
+}
+
+const TAG_CORE_STOP = new Set([
+  'a','an','the','and','or','but','for','of','in','on','at','to','from','by','with','about','into','onto',
+  'over','under','above','below','inside','outside','between','through','before','after','around','without',
+  'within','across','along','out','up','down','off','as','is','are','was','were','be','been','being',
+  'have','has','had','do','does','did','can','could','should','would','will','shall','may','might','must',
+  'this','that','these','those','it','its','my','our','your','we','i','you','me','us','not','no','so','if',
+  'when','where','why','how','what','which','who','there','here','now','just','also','still','please','pls',
+  'hey','hi','hello','ok','okay','yes','yeah','right','like','some','more','very','really','actually',
+  'basically','currently','seems','need','want','let','lets','make','get','got','see','look','take','give',
+  'use','using','try','trying','help','check','checking','show','tell','think','know','work','working',
+  'thing','things','stuff','something','anything','everything','nothing','someone','anyone','new','untitled',
+  "what's","that's","it's","don't","doesn't","can't","won't","isn't","aren't","i'm","we're","you're","they're",
+  "let's","there's","here's",
+]);
+const TAG_ACTION_STOP = new Set([
+  ...TAG_CORE_STOP,
+  'fix','fixes','fixed','fixing','debug','debugging','investigate','investigating','investigation',
+  'explore','exploring','update','updates','updating','updated','add','adds','adding','added',
+  'create','creating','implement','implementing','implementation','improve','improvements','improving',
+  'refactor','refactoring','change','changes','changing','modify','modifying','build','building',
+  'setup','configure','configuring','review','reviewing','analyze','analyzing','analysis',
+  'support','enable','allow','handle','handling','issue','issues','problem','problems','bug','bugs',
+  'error','errors','code','file','files','session','sessions','question','task','request','text',
+]);
+
+export function distillShortTag(title, fallbackPrompt) {
+  const pickSource = s => {
+    const t = String(s || '').trim();
+    if (!t || /^(new|untitled)\s+session$/i.test(t)) return '';
+    return t;
+  };
+  const raw = pickSource(title) || pickSource(fallbackPrompt);
+  if (!raw) return 'NEW';
+
+  const cleaned = raw
+    .replace(/https?:\/\/\S+/g, ' ')
+    .replace(/`+/g, ' ')
+    .replace(/(?:^|\s)(?:~\/|\/)[\w./-]+/g, m => {
+      const base = path.basename(m.trim()).replace(/\.[a-z0-9]{1,6}$/i, '');
+      return ' ' + base + ' ';
+    })
+    .replace(/[’‘]/g, "'")
+    .replace(/[*_~[\](){}"“”<>:;!?.,]+/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+
+  if (!cleaned) return 'NEW';
+
+  const rawTokens = cleaned.split(' ').map(w => w.replace(/^['\-–—/\\]+|['\-–—/\\]+$/g, '')).filter(Boolean);
+  const tokens = [];
+  for (let i = 0; i < rawTokens.length; i++) {
+    const cur = rawTokens[i], nxt = rawTokens[i + 1];
+    if (/^pr$/i.test(cur) && nxt && /^#?\d{1,6}$/.test(nxt)) {
+      tokens.push('PR#' + nxt.replace(/^#/, ''));
+      i++;
+      continue;
+    }
+    if (cur.includes('_') && cur.length > 10) {
+      tokens.push(...cur.split('_').filter(Boolean));
+      continue;
+    }
+    tokens.push(cur);
+  }
+
+  const filterTokens = stopSet => {
+    const out = [], seen = new Set();
+    for (const tok of tokens) {
+      const low = tok.toLowerCase();
+      if (stopSet.has(low)) continue;
+      if (/^\d+$/.test(tok) && tok.length < 2) continue;
+      if (low.length === 1 && !/[a-z]/i.test(low)) continue;
+      if (seen.has(low)) continue;
+      seen.add(low);
+      out.push(tok);
+      if (out.length === 2) break;
+    }
+    return out;
+  };
+
+  let chosen = filterTokens(TAG_ACTION_STOP);
+  if (!chosen.length) chosen = filterTokens(TAG_CORE_STOP);
+  if (!chosen.length) chosen = tokens.slice(0, 2);
+  if (!chosen.length) return 'NEW';
+
+  const trimWord = w => (w.length > 11 ? w.slice(0, 10) + '…' : w);
+  return chosen.length === 2 ? `${trimWord(chosen[0])} ${trimWord(chosen[1])}` : trimWord(chosen[0]);
 }
 
 function dirTree(counts, keep) {
@@ -538,8 +617,8 @@ class Session {
       }
       const recent = [...tMap.values()].sort((a, b) => b.last - a.last).slice(0, 14);
       const touched = recent.map(x => ({ path: x.path, events: x.events.slice(-6), by: x.by }));
-      const dirs = dirTree(ri.counts, touched.map(x => x.path).concat((ri.hot || []).map(h => h.path)));
-      const survey = touched.length ? null : (ri.hot && ri.hot.length ? { window: '14 days', hot: ri.hot, trails: [] } : null);
+      const dirs = dirTree(ri.counts, touched.map(x => x.path));
+      const survey = null;
       return {
         id: t.root,
         name: path.basename(t.root) || t.root,
@@ -1077,6 +1156,10 @@ class Session {
     const remote = this.engine.remoteInfo(this.reg);
     const logical = this.hub.logicals.get(this.logicalId);
     const engineIds = Object.keys((logical && logical.engines) || { [this.engine.id]: true });
+    const title = this.title || this.peeked || this.carriedTitle || this.reg.name || 'New session';
+    const firstUser = this.allEvents().find(e => e.kind === 'user' && !e.slash && e.text);
+    const customTag = (logical && logical.shortTag) || null;
+    const shortTag = customTag || distillShortTag(title, firstUser && firstUser.text);
     return {
       id: this.logicalId,
       logicalId: this.logicalId,
@@ -1087,7 +1170,9 @@ class Session {
       engineShort: this.engine.shortLabel,
       engineAccent: this.engine.theme.accent,
       engineSessions: engineIds,
-      title: this.title || this.peeked || this.carriedTitle || this.reg.name || 'New session',
+      title,
+      shortTag,
+      customTag: !!customTag,
       repo: path.basename(this.cwd || ''),
       status: this.pending && !this.pending.answered ? 'awaiting_permission' : this.reg.provisional ? (this.dialog ? 'awaiting_permission' : 'starting') : (this.reg.status === 'busy' ? 'running' : 'idle'),
       wrapped: !!this.conn,

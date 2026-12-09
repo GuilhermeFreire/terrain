@@ -956,16 +956,20 @@ a.pbtn{text-decoration:none}
 #sessions .ph .svt button.on{color:var(--green);background:rgba(var(--accent-rgb),.12)}
 #sessions .rows.hive{padding:0}
 .hcells{position:relative}
-.hv{position:absolute;width:60px;height:69px;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:2px;padding:0;cursor:pointer;--c:var(--dim2)}
+.hv{position:absolute;width:68px;height:79px;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:2px;padding:0 4px;cursor:pointer;--c:var(--dim2)}
 .hv i{position:absolute;inset:0;clip-path:polygon(50% 0,100% 25%,100% 75%,50% 100%,0 75%,0 25%)}
 .hv .hg{inset:-5px;background:var(--c);opacity:0}
 .hv .hb{background:var(--c);opacity:.85}
 .hv .hi{inset:1.5px;background:color-mix(in srgb,var(--c) 11%,#050b14)}
 .hv:hover .hi{background:color-mix(in srgb,var(--c) 24%,#050b14)}
 .hv .hn,.hv .hj,.hv .hr{position:relative;z-index:1;pointer-events:none}
-.hv .hn{margin-top:3px;font:700 19px/1 var(--dot);color:var(--cream)}
-.hv .hj{font:600 11px/1.1 var(--jp);letter-spacing:.06em;color:var(--c)}
-.hv .hr{max-width:44px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font:600 8.5px/1 var(--cond);letter-spacing:.08em;text-transform:uppercase;color:var(--dim2)}
+.hv .hn{margin-top:2px;font:700 17px/1 var(--dot);color:var(--cream)}
+.hv .hj{font:600 10.5px/1.05 var(--jp);letter-spacing:.05em;color:var(--c)}
+.hv .hr{max-width:56px;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;text-align:center;font:700 9px/1.08 var(--cond);letter-spacing:.04em;text-transform:uppercase;color:var(--cream);opacity:.86;word-break:break-word}
+.hv .hr.pin{color:var(--accent-soft);opacity:1}
+.hv.sel .hr{color:#fff;opacity:1}
+.hv.h-idle .hr{color:var(--dim);opacity:.92}
+.hv.hadd .hr{color:var(--dim2);opacity:1}
 .hv .hrc{position:absolute;z-index:1;top:7px;width:5px;height:5px;background:var(--cyan);box-shadow:0 0 6px var(--cyan)}
 .hv.sel .hb{background:#fff;opacity:1}
 .hv.sel .hg{opacity:.3}
@@ -1289,6 +1293,20 @@ body[data-state=menu] #menu{display:block}
 #swapPop .spi .sm{margin-left:auto;flex:none;font:700 9.5px/1 var(--cond);letter-spacing:.14em;color:var(--dim);border:1px solid var(--dim2);padding:2px 5px}
 #swapPop .spi .sm.active{color:var(--ec);border-color:var(--ec)}
 #swapPop .spf{padding:6px 10px;font:11px/1.4 var(--plex);color:var(--dim2);border-top:1px solid var(--line)}
+#tagPop{display:none;position:fixed;z-index:265;width:236px;background:var(--panel2);border:1px solid var(--green);box-shadow:0 14px 48px rgba(0,0,0,.85)}
+#tagPop.on{display:block}
+#tagPop .tph{display:flex;align-items:baseline;gap:7px;padding:6px 10px;border-bottom:1px solid var(--line);font:700 10.5px/1 var(--cond);letter-spacing:.16em;color:var(--dim)}
+#tagPop .tph .jp{order:-1;font:600 13.5px/1 var(--jp);color:var(--green)}
+#tagPop .tpb{padding:8px 10px 9px}
+#tagPop .tpi{width:100%;background:rgba(0,0,0,.55);border:1px solid var(--line2);color:#fff;font:600 13px/1.2 var(--cond);letter-spacing:.08em;text-transform:uppercase;padding:5px 7px;outline:0}
+#tagPop .tpi:focus{border-color:var(--green)}
+#tagPop .tpa{display:flex;gap:6px;margin-top:7px}
+#tagPop .tpa button{flex:1;padding:4px 6px;border:1px solid var(--line2);font:700 10.5px/1 var(--cond);letter-spacing:.14em;color:var(--dim);cursor:pointer}
+#tagPop .tpa button:hover{color:#fff;border-color:var(--cream)}
+#tagPop .tpa button.save{border-color:var(--green);color:var(--green);background:rgba(var(--accent-rgb),.1)}
+#tagPop .tpa button.save:hover{background:var(--green);color:#04060c}
+#tagPop .tphint{margin-top:6px;font:10.5px/1.35 var(--plex);color:var(--dim2);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.srow .stag{display:inline-block;margin-right:5px;padding:1px 4px;border:1px solid rgba(var(--accent-rgb),.45);background:rgba(var(--accent-rgb),.1);font:700 9.5px/1 var(--cond);letter-spacing:.08em;text-transform:uppercase;color:var(--accent-soft);vertical-align:1px}
 .ev.note.swap{border-top:1px dashed var(--line2);border-bottom:1px dashed var(--line2);padding:5px 6px;margin:8px 0;background:rgba(var(--accent-rgb),.05);color:var(--accent-soft)}
 .ev.note.swap .nk{color:var(--accent)}
 #newS .engines{display:flex;flex-wrap:wrap;gap:6px}
@@ -1412,6 +1430,7 @@ body[data-state=menu] #menu{display:block}
 <div id="tip"></div>
 <div id="toast"></div>
 <div id="swapPop"></div>
+<div id="tagPop"></div>
 <div id="newS"></div>
 <div id="mcpMod"></div>
 <nav id="demo"></nav>
@@ -1612,7 +1631,8 @@ function renderSessions(){
   const nums = new Map(SESSIONS.slice().sort((a, b) => (a.startedAt || 0) - (b.startedAt || 0) || a.pid - b.pid).map((s, k) => [s.id || s.pid, k + 1]));
   const tip = s => s.title + '\n#' + String(nums.get(s.id || s.pid)).padStart(2, '0') + ' · ' + (s.engineLabel || s.engine || 'Claude Code') + ' · ' + s.repo + ' · pid ' + s.pid + (s.costUsd != null ? ' · $' + s.costUsd.toFixed(2) : '') + (s.contextPct != null ? ' · ctx ' + s.contextPct + '%' : '')
     + (s.engineSessions && s.engineSessions.length > 1 ? '\nlinked engines: ' + s.engineSessions.join(', ') : '')
-    + (s.detached ? '\nruns in the background · open it in a terminal: cui attach ' + s.pid : s.wrapped ? '\nstarted with cui: the console can drive it' : '\nplain CLI: watch only') + (s.remote ? '\nRemote Control on' : '');
+    + (s.detached ? '\nruns in the background · open it in a terminal: cui attach ' + s.pid : s.wrapped ? '\nstarted with cui: the console can drive it' : '\nplain CLI: watch only') + (s.remote ? '\nRemote Control on' : '')
+    + '\n' + (s.customTag ? 'pinned tag: ' + s.shortTag + ' · right-click or double-click to edit' : 'right-click or double-click to rename hex tag');
   const endTip = headerArmed
     ? 'Click again to confirm ending the highlighted session · click anywhere else to cancel'
     : (curSess && !curSess.wrapped ? 'End selected session (stops its terminal process)' : 'End selected session (click once to target, again to confirm)');
@@ -1633,7 +1653,7 @@ function renderSessions(){
     const rowArmedBtn = armed && armedEndSrc === 'row';
     return `<div class="srow${isSelectedSess(s) ? ' on' : ''}${armed ? ' arm-del' : ''}" data-sid="${esc(sid)}" data-pid="${s.pid}" style="--c:${sc};--ec:${esc(ec)}" data-tip="${esc(tip(s))}">
       <i class="led ${st[2]}"></i>
-      <div style="min-width:0"><div class="st1"><span class="eng-tag">${esc(s.engineShort || 'CLAUDE')}</span><span class="stt">${esc(s.title)}</span>${dots}</div><div class="st2">${esc(meta)}</div></div>
+      <div style="min-width:0"><div class="st1"><span class="eng-tag">${esc(s.engineShort || 'CLAUDE')}</span>${s.customTag ? `<span class="stag">${esc(s.shortTag)}</span>` : ''}<span class="stt">${esc(s.title)}</span>${dots}</div><div class="st2">${esc(meta)}</div></div>
       <button class="sx${rowArmedBtn ? ' armed' : ''}" data-end="${esc(sid)}" data-tip="${rowArmedBtn ? 'Click again to end this session · click away to cancel' : 'End this session'}">${rowArmedBtn ? 'END?' : '✕'}</button>
       <div class="sr">${st[0]}<span>${s.detached ? '<em class="bgk">BACKGROUND</em>' : s.wrapped ? '<em class="lk">LINKED</em>' : 'WATCH'} · ${esc(ago(s.lastMs || s.startedAt))}</span></div></div>`;
   }).join('');
@@ -1649,14 +1669,14 @@ function renderSessions(){
 // the hive: hexagons in offset rows, newest first like the list. Redrawn only when something it shows
 // changes, so its breathing and blinking never restart; cells slide when sessions come and go.
 function renderHive(head, nums, tip){
-  const sig = JSON.stringify([SESSIONS.map(s => [s.id || s.pid, s.pid, s.engine, s.status, s.title, s.repo, s.wrapped, s.detached, s.remote, nums.get(s.id || s.pid)]), SID, PID, armedEndId, armedEndSrc, endBusy, restartBusy]);
+  const sig = JSON.stringify([SESSIONS.map(s => [s.id || s.pid, s.pid, s.engine, s.status, s.title, s.shortTag, s.customTag, s.repo, s.wrapped, s.detached, s.remote, nums.get(s.id || s.pid)]), SID, PID, armedEndId, armedEndSrc, endBusy, restartBusy]);
   const old = $('#sessions .hive');
   if (old && sig === sessSig){ if (armedEndId) drawEndTether(false); return; }
   sessSig = sig;
   const was = {}, wasSt = {}, wasSel = old && $('.hv.sel', old) ? $('.hv.sel', old).dataset.sid : null;
   if (old) for (const h of $$('.hv[data-sid]', old)){ was[h.dataset.sid] = h.getBoundingClientRect(); wasSt[h.dataset.sid] = h.dataset.st; }
   const top = old ? old.scrollTop : 0;
-  const CW = Math.max(200, $('#sessions').clientWidth - 12), W = 60, G = 5, HH = Math.round(W * 1.1547), SX = W + G, SY = Math.round(HH * 0.75 + G * 0.8);
+  const CW = Math.max(200, $('#sessions').clientWidth - 12), W = 68, G = 5, HH = Math.round(W * 1.1547), SX = W + G, SY = Math.round(HH * 0.75 + G * 0.8);
   const cols = Math.max(2, Math.floor((CW - SX / 2) / SX));
   const cells = [...SESSIONS, null];
   const ox = Math.max(6, (CW - (cols * SX + SX / 2 - G)) / 2 + 6);
@@ -1670,8 +1690,9 @@ function renderHive(head, nums, tip){
     const sc = s.status === 'running' || s.status === 'ready' ? ec : s.status === 'idle' ? `color-mix(in srgb, ${ec} 45%, var(--dim2))` : st[1];
     const sid = s.id || String(s.pid);
     const armed = isArmedSess(s);
+    const tag = s.shortTag || s.repo || 'NEW';
     return `<button class="hv h-${HIVEC[s.status] || 'other'}${isSelectedSess(s) ? ' sel' : ''}${armed ? ' arm-del' : ''}${s.wrapped ? '' : ' watch'}" data-sid="${esc(sid)}" data-pid="${s.pid}" data-st="${esc(s.status)}" style="left:${x}px;top:${y}px;--c:${sc};--ec:${esc(ec)}" data-tip="${esc(tip(s) + '\n' + st[0] + (armed ? '\n● TARGETED TO END · click CONFIRM' : ''))}">
-      <i class="hg"></i><i class="hb"></i><i class="hi"></i><b class="hn">${String(nums.get(s.id || s.pid)).padStart(2, '0')}</b><span class="hj">${armed ? '終了' : (HIVEJ[s.status] || '不明')}</span><span class="hr">${esc(s.repo)}</span>${s.remote ? '<span class="hrc"></span>' : ''}</button>`;
+      <i class="hg"></i><i class="hb"></i><i class="hi"></i><b class="hn">${String(nums.get(s.id || s.pid)).padStart(2, '0')}</b><span class="hj">${armed ? '終了' : (HIVEJ[s.status] || '不明')}</span><span class="hr${s.customTag ? ' pin' : ''}">${esc(tag)}</span>${s.remote ? '<span class="hrc"></span>' : ''}</button>`;
   }).join('');
   $('#sessions').innerHTML = head + `<div class="rows hive"><div class="hcells" style="height:${H}px">${html}</div></div><svg id="endLine" class="end-line" aria-hidden="true"></svg>`;
   const box = $('#sessions .hive');
@@ -3449,7 +3470,9 @@ function renderHud(){
       <div class="lg"><i>${swatch('#EAE4D6', 'line')}</i>${jt('軌跡', 'TRAJECTORY')}</div>
       <div class="lg"><i>${swatch('#EAE4D6', 'dot')}</i>${jt('分体', 'SUBAGENT')}</div>
       <div class="lg"><i>${swatch('#FF4FD8', 'dia')}</i>${jt('未知', 'UNMAPPED SIGNAL')}</div>`;
-    $('#hudBR').innerHTML = `<div>${jt('塔', 'CLICK A TOWER → COMMS')}</div><div>${jt('行', 'CLICK A COMMS ROW → MAP')}</div><div>◆ ${jt('現在', 'NOW · ' + esc(branchLbl.split('/').pop().slice(0, 30)))}</div>`;
+    $('#hudBR').innerHTML = touched.length
+      ? `<div>${jt('塔', 'CLICK A TOWER → COMMS')}</div><div>${jt('行', 'CLICK A COMMS ROW → MAP')}</div><div>◆ ${jt('現在', 'NOW · ' + esc(branchLbl.split('/').pop().slice(0, 30)))}</div>`
+      : `<div>${jt('待機', 'AWAITING FIRST OPERATION')}</div><div><span class="e">TOWERS GROW AS ${esc(eng.shortLabel)} WORKS</span></div><div>◆ ${jt('枝', esc(branchLbl.split('/').pop().slice(0, 30)))}</div>`;
   }
 }
 // a label in Japanese, with its English translation small after it
@@ -4407,6 +4430,7 @@ function syncState(){
 document.addEventListener('keydown', e => {
   const tag = (document.activeElement && document.activeElement.tagName) || '';
   const inInput = tag === 'INPUT' || tag === 'TEXTAREA';
+  if ($('#tagPop').classList.contains('on')){ if (e.key === 'Escape'){ e.preventDefault(); closeTagPop(); return; } return; }
   if ($('#swapPop').classList.contains('on')){ if (e.key === 'Escape'){ closeSwapPop(); return; } }
   if (armedEndId && e.key === 'Escape'){ e.preventDefault(); disarmEnd(); return; }
   if ($('#newS').classList.contains('on')){
@@ -5344,6 +5368,57 @@ $('#terrainDock').addEventListener('click', e => {
   }
 });
 
+function closeTagPop(){ const p = $('#tagPop'); if (p){ p.classList.remove('on'); p.innerHTML = ''; } }
+async function saveSessionTag(sid, tag){
+  try {
+    const r = await fetch(`/api/session/${encodeURIComponent(sid)}/tag`, {
+      method:'POST',
+      headers:{ 'Content-Type':'application/json', 'X-CUI-Token':TOKEN },
+      body:JSON.stringify({ tag:String(tag || '').trim() }),
+    });
+    const j = await r.json().catch(() => ({}));
+    if (!r.ok) throw new Error(j.error || 'Could not update session tag');
+    closeTagPop();
+    toast(String(tag || '').trim() ? `Pinned hex tag · ${j.shortTag || tag}` : 'Restored auto hex tag');
+  } catch (e){ toast(e.message); }
+}
+function openTagPop(sid, anchor){
+  const p = $('#tagPop'); if (!p || !sid) return;
+  const s = SESSIONS.find(x => String(x.id || x.pid) === String(sid) || String(x.pid) === String(sid));
+  if (!s) return;
+  const r = anchor.getBoundingClientRect();
+  const cur = s.customTag ? (s.shortTag || '') : '';
+  const auto = s.shortTag || 'NEW';
+  p.innerHTML = `<div class="tph"><span class="jp">呼称</span>HEX TAG · ${esc(s.engineShort || 'SESSION')}</div>
+    <div class="tpb">
+      <input id="tagInp" class="tpi" type="text" maxlength="24" value="${esc(cur || auto)}" placeholder="${esc(auto)}" autocomplete="off" spellcheck="false">
+      <div class="tpa">
+        <button class="save" data-tp="save">SAVE</button>
+        ${s.customTag ? '<button data-tp="auto" data-tip="Revert to auto-distilled title">AUTO</button>' : ''}
+        <button data-tp="cancel">ESC</button>
+      </div>
+      <div class="tphint" title="${esc(s.title)}">${esc(s.title)}</div>
+    </div>`;
+  const left = Math.max(8, Math.min(window.innerWidth - 246, r.left));
+  const top = Math.max(8, Math.min(window.innerHeight - 132, r.bottom + 6));
+  p.style.left = left + 'px';
+  p.style.top = top + 'px';
+  p.classList.add('on');
+  const inp = $('#tagInp');
+  if (inp){
+    inp.focus(); inp.select();
+    inp.addEventListener('keydown', ev => {
+      if (ev.key === 'Enter'){ ev.preventDefault(); saveSessionTag(s.id || s.pid, inp.value); }
+      else if (ev.key === 'Escape'){ ev.preventDefault(); closeTagPop(); }
+    });
+  }
+  p.onclick = ev => {
+    const b = ev.target.closest('[data-tp]'); if (!b) return;
+    if (b.dataset.tp === 'save') saveSessionTag(s.id || s.pid, inp ? inp.value : '');
+    else if (b.dataset.tp === 'auto') saveSessionTag(s.id || s.pid, '');
+    else closeTagPop();
+  };
+}
 $('#sessions').addEventListener('click', e => {
   if (e.target.closest('#newBtn')){ disarmEnd(); openNew(); return; }
   if (e.target.closest('#restartBtn')){ e.stopPropagation(); disarmEnd(); restartSession(SID || PID); return; }
@@ -5353,8 +5428,24 @@ $('#sessions').addEventListener('click', e => {
   const x = e.target.closest('[data-end]'); if (x){ e.stopPropagation(); endSession(x.dataset.end, 'row'); return; }
   const r = e.target.closest('.srow'); if (r) selectSession(r.dataset.sid || r.dataset.pid);
 });
+$('#sessions').addEventListener('contextmenu', e => {
+  const cell = e.target.closest('.hv[data-sid], .srow[data-sid]');
+  if (!cell) return;
+  e.preventDefault();
+  disarmEnd();
+  openTagPop(cell.dataset.sid || cell.dataset.pid, cell);
+});
+$('#sessions').addEventListener('dblclick', e => {
+  if (e.target.closest('[data-end], #newBtn, #restartBtn, #endBtn, [data-sv]')) return;
+  const cell = e.target.closest('.hv[data-sid], .srow[data-sid]');
+  if (!cell) return;
+  e.preventDefault();
+  disarmEnd();
+  openTagPop(cell.dataset.sid || cell.dataset.pid, cell);
+});
 document.addEventListener('click', e => {
   if (armedEndId && !e.target.closest('#endBtn, .sx[data-end], [data-sv]')) disarmEnd();
+  const tp = $('#tagPop'); if (tp && tp.classList.contains('on') && !e.target.closest('#tagPop')) closeTagPop();
 }, true);
 window.addEventListener('resize', () => { if (armedEndId) drawEndTether(false); });
 

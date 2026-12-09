@@ -205,6 +205,16 @@ export class LogicalStore {
     return rec;
   }
 
+  setShortTag(logicalId, tag) {
+    const rec = this.logicals.get(logicalId);
+    if (!rec) return null;
+    const clean = String(tag || '').replace(/\s+/g, ' ').trim().slice(0, 24);
+    rec.shortTag = clean || null;
+    rec.updatedAt = Date.now();
+    this.saveNow();
+    return rec;
+  }
+
   markClosed(logicalId, { engineId, sessionId, title, cwd, mode, transcriptPath } = {}) {
     const rec = this.logicals.get(logicalId);
     if (!rec) return null;

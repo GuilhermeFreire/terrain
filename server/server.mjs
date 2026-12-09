@@ -191,7 +191,7 @@ async function handler(req, res) {
     }
     if (p === '/api/sessions/new') return send(res, 200, await hub.launch(await readBody(req)));
     if (p === '/api/fleet/reply') return send(res, 200, await fleetReply(await readBody(req)));
-    const m = p.match(/^\/api\/session\/([\w-]+)\/(prompt|key|answer|menu|html|file|end|swap|restart|mcp)$/);
+    const m = p.match(/^\/api\/session\/([\w-]+)\/(prompt|key|answer|menu|html|file|end|swap|restart|mcp|tag)$/);
     if (!m) return send(res, 404, { error: 'not found' });
     const body = await readBody(req);
     if (m[2] === 'swap') return send(res, 200, await hub.swap(m[1], body));
@@ -205,6 +205,12 @@ async function handler(req, res) {
     else if (m[2] === 'file') return send(res, 200, s.readFile(body.target));
     else if (m[2] === 'end') return send(res, 200, await s.end());
     else if (m[2] === 'mcp') { const resMcp = s.mutateMcp(body); hub.changed(s); return send(res, 200, resMcp); }
+    else if (m[2] === 'tag') {
+      hub.logicals.setShortTag(s.logicalId, body.tag);
+      hub.changed(s);
+      hub.listChanged();
+      return send(res, 200, { ok: true, shortTag: s.summaryRow().shortTag });
+    }
     else await s.answer(body);
     hub.changed(s);
     return send(res, 200, { ok: true });

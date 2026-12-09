@@ -344,40 +344,63 @@ export class Screen {
 
   // Detect Antigravity CLI's inline subagent approval banner ("┃ self needs approval for Bash" /
   // "┃ ctrl+k approve · alt+j manage") and/or blocked subagent footer rows ("● Agent(...) Blocked · Bash").
+  // Anchored strictly to the prompt box geometry so assistant prose/tables quoting those strings never false-trigger.
   subagentApproval() {
     const L = this.lines();
     let end = L.length - 1;
     while (end > 0 && !L[end].trim()) end--;
     if (end < 0 || !L[end].trim()) return null;
 
-    const startScan = Math.max(0, end - 36);
+    const isRule = r => r >= 0 && r < L.length && /^\s*[─╌━═]{10,}\s*$/.test(L[r]);
+
+    // Locate the active prompt box (top rule -> "> ..." -> bottom rule) near the bottom of the screen
+    let promptRow = -1, promptTopRule = -1, promptBotRule = -1;
+    for (let r = end; r >= Math.max(0, end - 18); r--) {
+      if (/^\s*>\s*/.test(L[r]) && isRule(r - 1)) {
+        promptRow = r;
+        promptTopRule = r - 1;
+        for (let b = r + 1; b <= Math.min(end, r + 8); b++) {
+          if (isRule(b)) { promptBotRule = b; break; }
+        }
+        break;
+      }
+    }
+    if (promptRow < 0) return null;
+
+    // 1) Inline approval banner must sit immediately above the prompt box's top rule as a standalone ┃ line
     let hintRow = -1;
-    for (let r = end; r >= startScan; r--) {
-      if (/ctrl\+k\s+approve/i.test(L[r])) { hintRow = r; break; }
+    for (let r = promptTopRule - 1; r >= Math.max(0, promptTopRule - 2); r--) {
+      if (!L[r].trim()) continue;
+      if (/^\s*[┃│]\s*ctrl\+k\s+approve(?:\s*[·•]\s*alt\+j\s+manage)?\s*$/i.test(L[r])) {
+        hintRow = r;
+      }
+      break;
     }
 
-    // Collect blocked subagent rows from the bottom status tray (below the prompt box)
+    // 2) Blocked subagent tray rows ONLY exist strictly below the prompt box's bottom rule
     const blockedAgents = [];
     const seenBlocked = new Set();
-    const trayStart = Math.max(0, end - 14);
-    for (let r = trayStart; r <= end; r++) {
-      const line = L[r].trim();
-      const bm = line.match(/\bBlocked\s*[·•]\s*([A-Za-z0-9_.-]+)(?:\s*[·•]|$)/i);
-      if (!bm) continue;
-      const tool = bm[1].trim();
-      let type = '', role = '';
-      const am = line.match(/Agent\(\s*([^:)]+?)\s*:\s*([^)]+?)\s*\)/i);
-      if (am) {
-        type = am[1].trim();
-        role = am[2].trim();
-      } else {
-        const before = line.slice(0, bm.index).replace(/^[●○◆▸┃│─\s]+/, '').split(/\s*[·•]\s*/)[0].trim();
-        role = before.replace(/\.{2,}\)$/, '…').trim();
+    if (promptBotRule >= 0) {
+      for (let r = promptBotRule + 1; r <= end; r++) {
+        const line = L[r].trim();
+        if (!line || isRule(r) || /^◆\s*terrain\b/i.test(line)) continue;
+        const bm = line.match(/\bBlocked\s*[·•]\s*([A-Za-z0-9_.-]+)(?:\s*[·•]|$)/i);
+        if (!bm) continue;
+        const tool = bm[1].trim();
+        let type = '', role = '';
+        const am = line.match(/Agent\(\s*([^:)]+?)\s*:\s*([^)]+?)\s*\)/i);
+        if (am) {
+          type = am[1].trim();
+          role = am[2].trim();
+        } else {
+          const before = line.slice(0, bm.index).replace(/^[●○◆▸┃│─\s]+/, '').split(/\s*[·•]\s*/)[0].trim();
+          role = before.replace(/\.{2,}\)$/, '…').trim();
+        }
+        const key = `${type}|${role}|${tool}`.toLowerCase();
+        if (seenBlocked.has(key)) continue;
+        seenBlocked.add(key);
+        blockedAgents.push({ type, role, tool, raw: line });
       }
-      const key = `${type}|${role}|${tool}`.toLowerCase();
-      if (seenBlocked.has(key)) continue;
-      seenBlocked.add(key);
-      blockedAgents.push({ type, role, tool, raw: line });
     }
 
     if (hintRow < 0 && !blockedAgents.length) return null;
@@ -385,7 +408,7 @@ export class Screen {
     let headRow = -1, agentLabel = '', tool = '';
     if (hintRow >= 0) {
       for (let r = hintRow - 1; r >= Math.max(0, hintRow - 18); r--) {
-        const hm = L[r].match(/(?:^|[┃│]\s*|^\s*\d{2,3})([A-Za-z0-9_.\-: ]+?)\s+needs\s+approval\s+for\s+([A-Za-z0-9_.-]+)/i);
+        const hm = L[r].match(/^\s*(?:[┃│]\s*|\d{2,3}\s*)([A-Za-z0-9_.\-: ]+?)\s+needs\s+approval\s+for\s+([A-Za-z0-9_.-]+)\s*$/i);
         if (hm) {
           headRow = r;
           agentLabel = hm[1].replace(/^[┃│─\s]+/, '').replace(/^\d{2,3}(?=[a-zA-Z])/, '').trim();

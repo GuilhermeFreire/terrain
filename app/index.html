@@ -784,6 +784,15 @@ pre.mdc{margin:6px 0 8px;padding:7px 9px;background:rgba(0,0,0,.45);border-left:
 #prompt.ro .ps{color:var(--dim2)}
 .chip.ro{border-color:var(--orange);color:var(--orange)}
 .pmb1{padding:10px 16px 12px}
+.sub-bar{display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin:0 0 9px;padding:5px 9px;border:1px solid rgba(53,208,255,.45);background:rgba(53,208,255,.08);font:600 11.5px/1.2 var(--cond);letter-spacing:.12em;color:var(--cyan);text-transform:uppercase}
+.sub-bar b{color:#fff;font-weight:700;letter-spacing:.04em;text-transform:none}
+.sub-bar .sub-cnt{margin-left:auto;padding:2px 6px;border:1px solid var(--red);background:rgba(255,42,42,.22);color:#FFB3B3;font:700 10px/1 var(--cond);letter-spacing:.14em}
+.sub-q{margin:6px 0 9px;padding:6px 9px;border-left:2px dashed rgba(255,138,31,.65);background:rgba(255,138,31,.06);font:12px/1.45 var(--mono);color:#E8DCCB}
+.sub-q .sqh{font:700 10px/1 var(--cond);letter-spacing:.16em;color:var(--orange);text-transform:uppercase;margin-bottom:4px}
+.sub-q .sqi{display:flex;gap:7px;align-items:baseline;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.sub-q .sqi b{color:#fff;font-weight:600;flex:none}
+.sub-q .sqi em{font-style:normal;color:var(--orange);flex:none}
+.sub-q .sqi span{color:var(--dim);overflow:hidden;text-overflow:ellipsis}
 .pnote{width:100%;margin:2px 0 6px;background:rgba(0,0,0,.45);border:1px solid rgba(234,228,214,.25);color:var(--cream);font:13px var(--plex);padding:6px 8px;outline:0}
 .pnote:focus{border-color:var(--cream)}
 .opt .key{font-size:13px}
@@ -1538,7 +1547,7 @@ function renderTop(){
       <div><b>TERRAIN</b><small>${esc(eng.subtitle)}</small></div></div>
     <div class="ttl">${esc(M.title)}</div>
     <button class="chip eng" id="topEng" style="--ec:${esc(eng.theme.accent)}" data-tip="${esc(engTip)}"><i></i>${esc(eng.shortLabel)}${canSwap ? ' <span class="sw">⇄</span>' : ''}</button>
-    ${awaiting ? `<button class="chip alert" id="topAlert"><i></i>${F.question ? 'Question for you' : 'Awaiting approval'} · <span id="topWait">--:--</span></button>` : ''}
+    ${awaiting ? `<button class="chip alert" id="topAlert"><i></i>${F.question ? 'Question for you' : (F.permissionRequest && F.permissionRequest.subagent ? 'Subagent approval' + (F.permissionRequest.subagent.blockedCount > 1 ? ' (' + F.permissionRequest.subagent.blockedCount + ')' : '') : 'Awaiting approval')} · <span id="topWait">--:--</span></button>` : ''}
     ${(() => { const n = fleetNeed(); if (!n.length) return ''; const p = priOf(n[0].priority); return `<button class="chip fleetc${n[0].priority === 'urgent' ? ' urg' : ''}" id="topFleet" style="--pc:${p[2]}" data-tip="${esc(n.length + ' Fleet ' + (n.length === 1 ? 'task needs' : 'tasks need') + ' you\nmost urgent: ' + p[1] + ' · #' + n[0].id + ' ' + n[0].title)}"><i></i><b>艦隊</b>${n.length}</button>`; })()}
     ${M.wrapped ? '' : `<span class="chip ro" data-tip="${esc('Started outside Terrain wrapper, so the console can only watch.\nStart it with ' + eng.cliHint + ' to send prompts and answer from here.')}">WATCH ONLY</span>`}
     <span class="chip mono hide-s" title="cwd">${esc(M.cwd)}</span>
@@ -3562,43 +3571,57 @@ let permShown = null;
 function renderPermission(){
   const pr = F && F.permissionRequest;
   if (!pr){ $('#perm').innerHTML = ''; permShown = null; return; }
-  const sig = JSON.stringify([pr.id, pr.tool, pr.command, pr.description, pr.title, pr.text, pr.bypassSandbox, pr.options]);
+  const sig = JSON.stringify([pr.id, pr.tool, pr.command, pr.description, pr.title, pr.text, pr.bypassSandbox, pr.options, pr.subagent]);
   if (sig === permShown) return;  // keep any note being typed
   permShown = sig;
+  const sub = pr.subagent || null;
+  const isSubBanner = !!(sub && sub.banner);
   const opts = pr.options.length ? pr.options : [{ key:'1', label:'Yes' }, { key:'esc', label:'No (Esc)' }];
-  const isNo = o => /^(no|deny|reject|cancel)\b/i.test(o.label) || o.key === 'esc' || o.key === 'n';
+  const isNo = o => /^(no|deny|reject|cancel|dismiss)\b/i.test(o.label) || o.key === 'esc' || o.key === 'n';
+  const keyGlyph = k => k === 'esc' ? '⎋' : k === 'ctrl-k' ? '^K' : k === 'alt-j' ? '⌥J' : String(k).toUpperCase();
   const tk = pr.toolKind || toolKind({ name:pr.tool });
   const what = tk === 'bash' ? 'Command' : (tk === 'edit' || tk === 'write') ? 'File' : tk === 'read' ? 'Read file' : pr.tool;
   const cmdText = pr.command || pr.title || (pr.text ? pr.text.split('\n')[0] : '') || 'Awaiting confirmation in terminal';
   const extraLines = pr.text && pr.text.trim() !== cmdText.trim() && pr.text.trim() !== (pr.title || '').trim() ? pr.text.trim() : '';
   const sbBadge = pr.bypassSandbox ? ` <span class="opt rl" style="margin:0 0 0 8px;display:inline-block;width:auto">OUTSIDE SANDBOX</span>` : '';
+  const subBar = sub ? `<div class="sub-bar"><span>◇ SUBAGENT</span><b>${esc(sub.role || sub.type || 'Subagent')}</b>${sub.type && sub.type !== sub.role ? `<span>(${esc(sub.type)})</span>` : ''}${sub.blockedCount > 1 ? `<span class="sub-cnt">${sub.blockedCount} SUBAGENTS WAITING</span>` : ''}</div>` : '';
+  const subOthers = sub && sub.others && sub.others.length
+    ? `<div class="sub-q"><div class="sqh">ALSO WAITING FOR APPROVAL (${sub.others.length})</div>${sub.others.map(o => `<div class="sqi"><b>◇ ${esc(o.role)}</b><em>${esc(o.tool)}</em>${o.description || o.command ? `<span>${esc(o.description || o.command)}</span>` : ''}</div>`).join('')}</div>`
+    : '';
   $('#perm').innerHTML = `<div class="haz"></div>
-    <div class="pmh"><h2>APPROVAL REQUIRED</h2><span class="jp">承認要請</span>
+    <div class="pmh"><h2>${sub ? 'SUBAGENT APPROVAL' : 'APPROVAL REQUIRED'}</h2><span class="jp">${sub ? '分体承認' : '承認要請'}</span>
       <div class="meta">${esc(pr.tool)} · ${esc((MODES[pr.mode] || [String(pr.mode || '').toUpperCase()])[0])} MODE<br>WAITING <b data-tick="wait">--:--</b></div></div>
     <div class="pmb1">
+      ${subBar}
       <div class="cmdl">${esc(what)}${pr.description ? ' · ' + esc(pr.description) : ''}${sbBadge}</div>
       <div class="cmd"><span class="ps">${tk === 'bash' ? '$ ' : '› '}</span>${esc(cmdText)}</div>
-      ${pr.title && pr.title !== cmdText ? `<div class="why">${esc(pr.title)}</div>` : ''}
-      ${extraLines ? `<div class="why" style="white-space:pre-wrap;max-height:140px;overflow:auto;color:var(--dim);font-family:var(--mono);font-size:12px">${esc(extraLines)}</div>` : (!pr.title || pr.title === cmdText ? '<div class="why"></div>' : '')}
-      ${F.meta.wrapped ? opts.map((o, k) => `<button class="opt ${isNo(o) ? 'o3' : k === 0 ? 'o1' : 'o2'}" data-k="${esc(o.key)}"><span class="key">${o.key === 'esc' ? '⎋' : esc(String(o.key).toUpperCase())}</span><span>${esc(o.label)}</span></button>`).join('')
-        + `<input id="permNote" class="pnote" placeholder="Optional: what ${esc(curEngine().label)} should do instead (sent after a No)" spellcheck="false">`
+      ${pr.title && pr.title !== cmdText && !sub ? `<div class="why">${esc(pr.title)}</div>` : ''}
+      ${extraLines ? `<div class="why" style="white-space:pre-wrap;max-height:140px;overflow:auto;color:var(--dim);font-family:var(--mono);font-size:12px">${esc(extraLines)}</div>` : (!pr.title || pr.title === cmdText || sub ? '<div class="why"></div>' : '')}
+      ${subOthers}
+      ${F.meta.wrapped ? opts.map((o, k) => `<button class="opt ${isNo(o) ? 'o3' : k === 0 ? 'o1' : 'o2'}" data-k="${esc(o.key)}"><span class="key">${esc(keyGlyph(o.key))}</span><span>${esc(o.label)}</span></button>`).join('')
+        + (isSubBanner ? '' : `<input id="permNote" class="pnote" placeholder="Optional: what ${esc(curEngine().label)} should do instead (sent after a No)" spellcheck="false">`)
         : `<div class="why"><span class="w">Watch only.</span> Answer in the terminal: this session wasn't started with ${esc(curEngine().cliHint)}.</div>`}
-      <div class="pft">${opts.length > 1 ? opts.filter(o => o.key !== 'esc').map(o => String(o.key).toUpperCase()).join(' · ') + ' answer · ' : ''}esc closes this panel, the terminal keeps asking</div>
+      <div class="pft">${isSubBanner ? 'ctrl+k approves in place · alt+j opens subagent manager to inspect/deny · esc dismisses this panel' : (opts.length > 1 ? opts.filter(o => o.key !== 'esc').map(o => keyGlyph(o.key)).join(' · ') + ' answer · ' : '') + 'esc closes this panel, the terminal keeps asking'}</div>
     </div>`;
   $$('#perm .opt').forEach(b => b.onclick = () => answerPerm(b.dataset.k));
 }
 async function answerPerm(k){
   const b = $(`#perm .opt[data-k="${k}"]`); if (!b || !needLink()) return;
   const pr = F.permissionRequest;
+  const isSubBanner = !!(pr && pr.subagent && pr.subagent.banner);
   b.classList.add('chosen');
   const label = b.lastElementChild.textContent;
-  const no = /^(no|deny|reject|cancel)\b/i.test(label) || k === 'esc' || k === 'n';
+  const no = /^(no|deny|reject|cancel|dismiss)\b/i.test(label) || k === 'esc' || k === 'n';
   const note = ($('#permNote') || {}).value || '';
   try {
-    if (k === 'esc') await act('key', { key:'esc' });
-    else await act('answer', { choice:/^\d+$/.test(k) ? +k : k, text:no ? note : '' });
+    if (k === 'esc'){
+      if (!isSubBanner) await act('key', { key:'esc' });
+    } else {
+      await act('answer', { choice:/^\d+$/.test(k) ? +k : k, text:no ? note : '' });
+    }
     if (pr) dismissed.add(pr.id);
-    setState(HOME); toast('Answered · ' + label);
+    setState(HOME);
+    toast(k === 'ctrl-k' ? 'Approved subagent · Ctrl+K' : k === 'alt-j' ? 'Opened subagent manager · Alt+J' : (k === 'esc' && isSubBanner ? 'Dismissed · subagent still waiting' : 'Answered · ' + label));
   } catch (e){ b.classList.remove('chosen'); toast(e.message); }
 }
 
@@ -4448,7 +4471,10 @@ document.addEventListener('keydown', e => {
   if (e.key === 'Tab' && e.shiftKey){ e.preventDefault(); cycleMode(); return; }
   if (state === 'permission'){
     const pk = e.key.toLowerCase();
-    if (!inInput && /^[1-9yn]$/.test(pk) && $(`#perm .opt[data-k="${pk}"]`)){ e.preventDefault(); answerPerm(pk); }
+    if (e.ctrlKey && pk === 'k' && $('#perm .opt[data-k="ctrl-k"]')){ e.preventDefault(); answerPerm('ctrl-k'); }
+    else if (e.altKey && pk === 'j' && $('#perm .opt[data-k="alt-j"]')){ e.preventDefault(); answerPerm('alt-j'); }
+    else if (!inInput && /^[1-9yn]$/.test(pk) && $(`#perm .opt[data-k="${pk}"]`)){ e.preventDefault(); answerPerm(pk); }
+    else if (!inInput && pk === 'y' && $('#perm .opt[data-k="ctrl-k"]')){ e.preventDefault(); answerPerm('ctrl-k'); }
     else if (e.key === 'Escape'){ if (F.permissionRequest) dismissed.add(F.permissionRequest.id); setState(HOME); }
     return;
   }

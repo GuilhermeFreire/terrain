@@ -320,6 +320,7 @@ class Session {
     this.conn = null;
     this.screen = null;
     this.dialog = null;
+    this.subagentApproval = null;
     this.pending = null;
     this.status = null;
     this.notice = null;
@@ -690,7 +691,7 @@ class Session {
         if (m.out) { this.screen.write(dec.write(Buffer.from(m.out, 'base64'))); this.screenDirty(); }
       }
     });
-    const drop = () => { if (this.conn === conn) { this.conn = null; this.wrapper = null; this.dialog = null; this.rev++; this.hub.changed(this); } };
+    const drop = () => { if (this.conn === conn) { this.conn = null; this.wrapper = null; this.dialog = null; this.subagentApproval = null; this.rev++; this.hub.changed(this); this.hub.listChanged(); } };
     conn.on('error', drop);
     conn.on('close', drop);
     this.rev++;
@@ -702,6 +703,9 @@ class Session {
       this.dlgT = null;
       const d = this.screen.dialog();
       const was = JSON.stringify(this.dialog);
+      const sa = this.screen.subagentApproval ? this.screen.subagentApproval() : null;
+      const hadSa = !!this.subagentApproval;
+      const wasSa = JSON.stringify(this.subagentApproval);
       const md = this.screen.mode();
       if (md && md !== this.permissionMode) { this.permissionMode = md; this.rev++; this.hub.changed(this); }
       const sp = this.screen.spinner();
@@ -712,6 +716,7 @@ class Session {
         this.rev++; this.hub.changed(this);
       }
       this.dialog = d;
+      this.subagentApproval = sa;
       if (this.pending) {
         if (d) { this.pending.seen = true; this.pending.goneAt = null; }
         else if (this.pending.seen) {
@@ -720,7 +725,11 @@ class Session {
           else setTimeout(() => this.screenDirty(), 900);
         }
       }
-      if (JSON.stringify(d) !== was) { this.rev++; this.hub.changed(this); }
+      if (JSON.stringify(d) !== was || JSON.stringify(sa) !== wasSa) {
+        this.rev++;
+        this.hub.changed(this);
+        if (hadSa !== !!sa) this.hub.listChanged();
+      }
     }, 120);
   }
 
@@ -807,6 +816,11 @@ class Session {
       return;
     }
 
+    if (choice === 'ctrl-k' || choice === 'alt-j') {
+      this.key(choice);
+      setTimeout(() => this.screenDirty(), 180);
+      return;
+    }
     if (this.dialog && !this.dialog.numbered && /^\d+$/.test(String(choice))) {
       await this.menu(+choice);
       if (text && p && p.kind === 'permission') { await sleep(700); await this.prompt(text); }
@@ -1070,8 +1084,77 @@ class Session {
           bypassSandbox,
           options,
           suggestions: p.suggestions,
+          subagent: p.subagent || null,
         };
-      })() : null,
+      })() : (!p && !dlg && this.subagentApproval ? (() => {
+        const sa = this.subagentApproval;
+        const pendingSubs = this.engine.inspectPendingSubagents ? this.engine.inspectPendingSubagents(this) : [];
+        const norm = x => String(x || '').toLowerCase().replace(/\s+/g, ' ').trim();
+        const prevNorm = norm(sa.preview);
+        // Match the active banner against tracked subagents' pending tool calls
+        let matched = pendingSubs.find(sub => {
+          const cmd = norm(sub.command);
+          if (cmd.length >= 10 && prevNorm.includes(cmd.slice(0, Math.min(28, cmd.length)))) return true;
+          const toks = cmd.split(/[^a-z0-9_./:-]+/).filter(t => t.length >= 8);
+          return toks.some(t => prevNorm.includes(t));
+        }) || null;
+        if (!matched && sa.blockedAgents.length) {
+          const r0 = norm(sa.blockedAgents[0].role);
+          if (r0) matched = pendingSubs.find(sub => norm(sub.role).includes(r0.replace(/…$/, '')) || r0.includes(norm(sub.role))) || null;
+        }
+        if (!matched && pendingSubs.length === 1 && sa.blockedCount <= 1) matched = pendingSubs[0];
+
+        const tool = (matched && matched.tool) || sa.tool || 'tool';
+        const toolKind = (matched && matched.toolKind) || this.engine.toolKind(tool);
+        const command = (matched && matched.command) || sa.preview || `${sa.agentLabel} needs approval for ${tool}`;
+        const description = (matched && matched.description) || '';
+        const bypassSandbox = !!(matched && matched.bypassSandbox);
+        const role = (matched && matched.role) || (sa.blockedAgents[0] && sa.blockedAgents[0].role) || sa.agentLabel || 'Subagent';
+        const options = [];
+        if (sa.canApproveFast) options.push({ key: 'ctrl-k', label: 'Approve subagent in place (Ctrl+K)' });
+        options.push({ key: 'alt-j', label: 'Open subagent manager · inspect / deny / kill (Alt+J)' });
+        options.push({ key: 'esc', label: 'Dismiss panel (keep waiting)' });
+
+        // Build list of any additional waiting subagents
+        const others = [];
+        const usedIds = new Set(matched && matched.agentId ? [matched.agentId] : []);
+        const usedRoles = new Set([norm(role)]);
+        for (const sub of pendingSubs) {
+          if (sub.agentId && usedIds.has(sub.agentId)) continue;
+          usedIds.add(sub.agentId);
+          usedRoles.add(norm(sub.role));
+          others.push({ role: sub.role, tool: sub.tool, command: clip(sub.command, 140), description: sub.description });
+        }
+        for (const ba of sa.blockedAgents) {
+          const rn = norm(ba.role);
+          if (rn && [...usedRoles].some(u => u && (u.includes(rn.replace(/…$/, '')) || rn.includes(u)))) continue;
+          if (ba.role) usedRoles.add(rn);
+          others.push({ role: ba.role || ba.type || 'Subagent', tool: ba.tool, command: '', description: '' });
+        }
+
+        return {
+          id: 'sub:' + tool + ':' + command.slice(0, 80),
+          tool,
+          toolKind,
+          mode: this.permissionMode || 'default',
+          input: {},
+          command,
+          description,
+          title: `${role} needs approval for ${tool}`,
+          text: matched ? '' : (sa.preview && sa.preview !== command ? sa.preview : ''),
+          bypassSandbox,
+          options,
+          suggestions: [],
+          subagent: {
+            id: matched ? matched.agentId : null,
+            role,
+            type: (matched && matched.type) || sa.agentLabel || '',
+            banner: true,
+            blockedCount: Math.max(sa.blockedCount || 1, 1 + others.length),
+            others,
+          },
+        };
+      })() : null),
       question: p && p.kind === 'question' ? (() => {
         const rawQs = Array.isArray(p.input.questions) ? p.input.questions : [];
         const normQs = rawQs.map((q, idx) => ({
@@ -1174,7 +1257,7 @@ class Session {
       shortTag,
       customTag: !!customTag,
       repo: path.basename(this.cwd || ''),
-      status: this.pending && !this.pending.answered ? 'awaiting_permission' : this.reg.provisional ? (this.dialog ? 'awaiting_permission' : 'starting') : (this.reg.status === 'busy' ? 'running' : 'idle'),
+      status: (this.pending && !this.pending.answered) || this.subagentApproval ? 'awaiting_permission' : this.reg.provisional ? (this.dialog ? 'awaiting_permission' : 'starting') : (this.reg.status === 'busy' ? 'running' : 'idle'),
       wrapped: !!this.conn,
       lastMs: this.lastMs || this.reg.updatedAt || 0,
       startedAt: (logical && logical.startedAt) || this.reg.startedAt || 0,

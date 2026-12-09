@@ -341,4 +341,84 @@ export class Screen {
       options: opts,
     };
   }
+
+  // Detect Antigravity CLI's inline subagent approval banner ("┃ self needs approval for Bash" /
+  // "┃ ctrl+k approve · alt+j manage") and/or blocked subagent footer rows ("● Agent(...) Blocked · Bash").
+  subagentApproval() {
+    const L = this.lines();
+    let end = L.length - 1;
+    while (end > 0 && !L[end].trim()) end--;
+    if (end < 0 || !L[end].trim()) return null;
+
+    const startScan = Math.max(0, end - 36);
+    let hintRow = -1;
+    for (let r = end; r >= startScan; r--) {
+      if (/ctrl\+k\s+approve/i.test(L[r])) { hintRow = r; break; }
+    }
+
+    // Collect blocked subagent rows from the bottom status tray (below the prompt box)
+    const blockedAgents = [];
+    const seenBlocked = new Set();
+    const trayStart = Math.max(0, end - 14);
+    for (let r = trayStart; r <= end; r++) {
+      const line = L[r].trim();
+      const bm = line.match(/\bBlocked\s*[·•]\s*([A-Za-z0-9_.-]+)(?:\s*[·•]|$)/i);
+      if (!bm) continue;
+      const tool = bm[1].trim();
+      let type = '', role = '';
+      const am = line.match(/Agent\(\s*([^:)]+?)\s*:\s*([^)]+?)\s*\)/i);
+      if (am) {
+        type = am[1].trim();
+        role = am[2].trim();
+      } else {
+        const before = line.slice(0, bm.index).replace(/^[●○◆▸┃│─\s]+/, '').split(/\s*[·•]\s*/)[0].trim();
+        role = before.replace(/\.{2,}\)$/, '…').trim();
+      }
+      const key = `${type}|${role}|${tool}`.toLowerCase();
+      if (seenBlocked.has(key)) continue;
+      seenBlocked.add(key);
+      blockedAgents.push({ type, role, tool, raw: line });
+    }
+
+    if (hintRow < 0 && !blockedAgents.length) return null;
+
+    let headRow = -1, agentLabel = '', tool = '';
+    if (hintRow >= 0) {
+      for (let r = hintRow - 1; r >= Math.max(0, hintRow - 18); r--) {
+        const hm = L[r].match(/(?:^|[┃│]\s*|^\s*\d{2,3})([A-Za-z0-9_.\-: ]+?)\s+needs\s+approval\s+for\s+([A-Za-z0-9_.-]+)/i);
+        if (hm) {
+          headRow = r;
+          agentLabel = hm[1].replace(/^[┃│─\s]+/, '').replace(/^\d{2,3}(?=[a-zA-Z])/, '').trim();
+          tool = hm[2].trim();
+          break;
+        }
+      }
+    }
+
+    const previewLines = [];
+    if (hintRow >= 0) {
+      const from = headRow >= 0 ? headRow + 1 : Math.max(0, hintRow - 10);
+      for (let r = from; r < hintRow; r++) {
+        let t = L[r].trim();
+        if (!t) continue;
+        // Strip box-drawing borders and trailing horizontal rule chrome
+        t = t.replace(/^[┃│─━╌]+/, '').replace(/[─━╌]{4,}$/, '').trim();
+        t = t.replace(/^\d{2,3}(?=[●a-zA-Z/])/, '').trim();
+        if (!t || /^[─━╌]{4,}$/.test(t) || /^\d{2,3}$/.test(t) || /^Mod$/i.test(t)) continue;
+        previewLines.push(t);
+      }
+    }
+    const preview = previewLines.join(' ').replace(/\s+/g, ' ').trim();
+    const first = blockedAgents[0] || null;
+    return {
+      hasBanner: hintRow >= 0,
+      agentLabel: agentLabel || (first && (first.role || first.type)) || 'subagent',
+      tool: tool || (first && first.tool) || 'tool',
+      preview: preview.slice(0, 800),
+      blockedAgents,
+      blockedCount: Math.max(hintRow >= 0 ? 1 : 0, blockedAgents.length),
+      canApproveFast: hintRow >= 0,
+      canManage: hintRow >= 0 || blockedAgents.length > 0,
+    };
+  }
 }

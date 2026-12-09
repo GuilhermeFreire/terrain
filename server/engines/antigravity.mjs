@@ -863,4 +863,61 @@ export const antigravityEngine = {
     writeJsonAtomic(file, cur, scope === 'project' ? 0o644 : 0o600);
     return this.listMcp(cwd);
   },
+
+  // Inspect tracked subagents' transcript tails (cached by mtimeMs) to recover the exact full
+  // command/args for any subagent whose last step is an unanswered tool call waiting for approval.
+  inspectPendingSubagents(s) {
+    if (!s || !Array.isArray(s.agents) || !s.agents.length) return [];
+    if (!this._subTailCache) this._subTailCache = new Map();
+    const out = [];
+    for (const ag of s.agents) {
+      if (!ag.agentId || ag.status === 'killed') continue;
+      const logsDir = path.join(BRAIN_DIR, ag.agentId, '.system_generated', 'logs');
+      const full = path.join(logsDir, 'transcript_full.jsonl');
+      const compact = path.join(logsDir, 'transcript.jsonl');
+      const file = fs.existsSync(full) ? full : (fs.existsSync(compact) ? compact : null);
+      if (!file) continue;
+      let st;
+      try { st = fs.statSync(file); } catch { continue; }
+      const cached = this._subTailCache.get(ag.agentId);
+      if (cached && cached.mtimeMs === st.mtimeMs && cached.size === st.size) {
+        if (cached.pending) out.push(cached.pending);
+        continue;
+      }
+      let pending = null;
+      try {
+        const readLen = Math.min(st.size, 32768);
+        const buf = Buffer.alloc(readLen);
+        const fd = fs.openSync(file, 'r');
+        try { fs.readSync(fd, buf, 0, readLen, Math.max(0, st.size - readLen)); } finally { fs.closeSync(fd); }
+        const lines = buf.toString('utf8').split('\n').filter(Boolean);
+        let last = null;
+        for (let k = lines.length - 1; k >= 0; k--) {
+          try { last = JSON.parse(lines[k]); break; } catch {}
+        }
+        if (last && last.type === 'PLANNER_RESPONSE' && Array.isArray(last.tool_calls) && last.tool_calls.length) {
+          const tc = last.tool_calls.find(c => {
+            const a = unwrapArgs(c.args);
+            return a.BypassSandbox === true || a.BypassSandbox === 'true';
+          }) || last.tool_calls[last.tool_calls.length - 1];
+          const raw = unwrapArgs(tc.args);
+          const name = tc.name || 'tool';
+          pending = {
+            agentId: ag.agentId,
+            role: ag.description || ag.type || 'Subagent',
+            type: ag.type || '',
+            tool: name,
+            toolKind: toolKind(name),
+            command: String(raw.CommandLine || raw.Path || raw.TargetFile || raw.Url || ''),
+            description: String(raw.toolSummary || raw.Description || ''),
+            bypassSandbox: raw.BypassSandbox === true || raw.BypassSandbox === 'true',
+            at: last.created_at ? Date.parse(last.created_at) : st.mtimeMs,
+          };
+        }
+      } catch {}
+      this._subTailCache.set(ag.agentId, { mtimeMs: st.mtimeMs, size: st.size, pending });
+      if (pending) out.push(pending);
+    }
+    return out;
+  },
 };

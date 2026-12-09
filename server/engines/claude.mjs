@@ -440,17 +440,19 @@ export const claudeEngine = {
   },
 
   onHook(s, h, ctx) {
-    // Subagent hooks carry agent_id or SubagentStart/SubagentStop: never let them overwrite the parent transcript or state
-    if (h.agent_id || h.hook_event_name === 'SubagentStart' || h.hook_event_name === 'SubagentStop') {
+    // Subagent hooks carry agent_id or SubagentStart/SubagentStop: never let them overwrite the parent transcript or state,
+    // EXCEPT PermissionRequest, which needs to bubble up so the user can approve/deny subagent tool calls from Terrain.
+    const isSub = !!(h.agent_id || h.hook_event_name === 'SubagentStart' || h.hook_event_name === 'SubagentStop');
+    if (isSub) {
       if (h.hook_event_name === 'SubagentStop' && h.agent_id) {
         const ag = s.agents.find(a => a.agentId === h.agent_id && a.status === 'running');
         if (ag) { ag.status = 'done'; ag.endMs = Date.now(); s.rev++; }
       }
-      return null;
+      if (h.hook_event_name !== 'PermissionRequest') return null;
     }
-    if (h.transcript_path && h.transcript_path !== s.file) s.file = h.transcript_path;
-    if (h.effort && h.effort.level) s.effort = h.effort.level;
-    if (h.permission_mode) s.permissionMode = h.permission_mode;
+    if (!isSub && h.transcript_path && h.transcript_path !== s.file) s.file = h.transcript_path;
+    if (!isSub && h.effort && h.effort.level) s.effort = h.effort.level;
+    if (!isSub && h.permission_mode) s.permissionMode = h.permission_mode;
     switch (h.hook_event_name) {
       case 'UserPromptSubmit': {
         s.clearPending();
@@ -476,7 +478,8 @@ export const claudeEngine = {
         }
         return null;
       }
-      case 'PermissionRequest':
+      case 'PermissionRequest': {
+        const subAg = h.agent_id ? s.agents.find(a => a.agentId === h.agent_id) : null;
         s.pending = {
           id: ++s.hub.seq,
           kind: h.tool_name === 'AskUserQuestion' ? 'question' : 'permission',
@@ -486,9 +489,15 @@ export const claudeEngine = {
           mode: h.permission_mode,
           at: Date.now(),
           seen: false,
+          subagent: h.agent_id ? {
+            id: h.agent_id,
+            role: (subAg && subAg.description) || h.agent_type || 'Subagent',
+            type: (subAg && subAg.type) || h.agent_type || '',
+          } : null,
         };
         s.rev++;
         return null;
+      }
       case 'Notification':
         s.notice = { type: h.notification_type, message: h.message, at: Date.now() };
         s.rev++;

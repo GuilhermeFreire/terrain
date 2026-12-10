@@ -34,6 +34,9 @@ body{font:13px/1.55 var(--plex);
 body::after{content:"";position:fixed;inset:0;pointer-events:none;z-index:200;
   background:repeating-linear-gradient(0deg, rgba(0,0,0,.18) 0 1px, transparent 1px 3px)}
 button{font:inherit;color:inherit;background:none;border:0;padding:0;cursor:pointer}
+a:not([class]){color:var(--cyan);text-decoration:underline;text-decoration-color:rgba(53,208,255,.45);text-underline-offset:2px}
+:where(a:not([class])):visited{color:var(--cyan)}
+a:not([class]):hover{color:#fff;text-decoration-color:var(--cyan)}
 ::-webkit-scrollbar{width:6px;height:6px}::-webkit-scrollbar-thumb{background:rgba(var(--accent-rgb),.22)}::-webkit-scrollbar-track{background:transparent}
 
 #err{display:none;position:fixed;top:52px;left:50%;transform:translateX(-50%);z-index:999;background:#3a0006;border:2px solid var(--red);color:#fff;font:13px var(--mono);padding:10px 14px;max-width:80vw;white-space:pre-wrap}

@@ -466,15 +466,30 @@ svg .pulseO{animation:none}
 .mtr div{font:600 10px/1 var(--cond);letter-spacing:.16em;color:var(--dim)}
 .mtr b{display:block;margin-top:4px;font:700 14.5px/1 var(--dot);letter-spacing:0;color:var(--cream);white-space:nowrap}
 .mtr b .p{color:var(--sem-green)} .mtr b .m{color:#FF8F8F;margin-left:4px}
-.lim{display:grid;grid-template-columns:78px 30px minmax(0,1fr) auto;gap:8px;align-items:center;margin-bottom:6px}
-.lim:last-child{margin-bottom:0}
-.lim .ln{font:600 10.5px/1 var(--cond);letter-spacing:.13em;color:var(--dim);text-transform:uppercase;white-space:nowrap}
-.lim b{color:var(--cream);font:700 12.5px var(--dot)}
-.lim .cd{font:500 11.5px var(--mono);color:var(--green);white-space:nowrap}
-.lbar{display:flex;gap:2px;height:8px}
+.pn.lim-hero{border-color:rgba(var(--accent-rgb),.34);background:linear-gradient(180deg,rgba(var(--accent-rgb),.055),rgba(7,12,22,.9) 55%)}
+.pn.lim-hero .ph{padding:7px 11px 6px;border-bottom-color:rgba(var(--accent-rgb),.26);color:var(--cream)}
+.pn.lim-hero .ph .jp{font-size:17px}
+.pn.lim-hero .pb{padding:11px 12px 13px;display:flex;flex-direction:column;gap:13px}
+.lim{display:flex;flex-direction:column;gap:6px}
+.lim+.lim{padding-top:11px;border-top:1px dashed rgba(151,160,177,.2)}
+.lim-hd{display:flex;align-items:baseline;justify-content:space-between;gap:8px}
+.lim .ln{font:700 11.5px/1 var(--cond);letter-spacing:.15em;color:var(--cream);text-transform:uppercase;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.lim .cd-wrap{display:inline-flex;align-items:baseline;gap:4px;font:600 10px/1 var(--cond);letter-spacing:.12em;color:var(--dim);text-transform:uppercase;white-space:nowrap;flex:none}
+.lim .cd{font:600 12px/1 var(--mono);letter-spacing:0;color:var(--green);text-transform:none}
+.lim.warn .cd{color:var(--orange)}
+.lim.crit .cd{color:#FF7B7B}
+.lim-row{display:grid;grid-template-columns:56px minmax(0,1fr);gap:10px;align-items:center}
+.lim-pct{font:700 24px/1 var(--dot);letter-spacing:0;color:var(--cream);white-space:nowrap}
+.lim-pct small{font:700 12px/1 var(--cond);color:var(--dim);margin-left:1px}
+.lim.warn .lim-pct{color:var(--orange)}
+.lim.crit .lim-pct{color:var(--red);text-shadow:0 0 12px rgba(255,42,42,.45)}
+.lbar{display:flex;gap:2px;height:14px}
 .lbar i{flex:1;background:rgba(151,160,177,.14)}
-.lbar i.on{background:var(--green)}
-.lbar.warn i.on{background:var(--orange)}
+.lbar i.on{background:var(--green);box-shadow:0 0 6px rgba(var(--accent-rgb),.32)}
+.lbar.warn i.on{background:var(--orange);box-shadow:0 0 6px rgba(255,138,31,.35)}
+.lbar.crit i.on{background:var(--red);box-shadow:0 0 7px rgba(255,42,42,.45)}
+.lim-sub{display:flex;justify-content:space-between;font:600 10px/1 var(--cond);letter-spacing:.14em;color:var(--dim2);text-transform:uppercase}
+.lim-sub b{color:var(--dim);font-weight:700}
 .todo{display:grid;grid-template-columns:16px minmax(0,1fr);gap:6px;align-items:baseline;font:12.5px/1.4 var(--plex);color:var(--cream);padding:1px 0}
 .todo .tx{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .todo .g{font:700 12px var(--mono)}
@@ -822,8 +837,6 @@ pre.mdc{margin:6px 0 8px;padding:7px 9px;background:rgba(0,0,0,.45);border-left:
 }
 @media (max-width:1400px){
   .mtr b{font-size:12.5px}
-  .lim{grid-template-columns:84px 30px minmax(0,1fr) auto;gap:6px}
-  .lim .ln{font-size:10px;letter-spacing:.08em}
   .cleg{grid-template-columns:1fr}
 }
 body[data-state=update] .hud{opacity:.25}
@@ -1436,7 +1449,7 @@ body[data-state=menu] #menu{display:block}
     </div>
     <div id="tl" class="pn"></div>
   </section>
-  <aside id="right"><div id="fleetHost"></div><div id="rightRest"></div></aside>
+  <aside id="right"><div id="rightRest"></div></aside>
 </div>
 <div id="upd"></div>
 <div id="tip"></div>
@@ -1551,7 +1564,6 @@ function renderTop(){
     <div class="ttl">${esc(M.title)}</div>
     <button class="chip eng" id="topEng" style="--ec:${esc(eng.theme.accent)}" data-tip="${esc(engTip)}"><i></i>${esc(eng.shortLabel)}${canSwap ? ' <span class="sw">⇄</span>' : ''}</button>
     ${awaiting ? `<button class="chip alert" id="topAlert"><i></i>${F.question ? 'Question for you' : (F.permissionRequest && F.permissionRequest.subagent ? 'Subagent approval' + (F.permissionRequest.subagent.blockedCount > 1 ? ' (' + F.permissionRequest.subagent.blockedCount + ')' : '') : 'Awaiting approval')} · <span id="topWait">--:--</span></button>` : ''}
-    ${(() => { const n = fleetNeed(); if (!n.length) return ''; const p = priOf(n[0].priority); return `<button class="chip fleetc${n[0].priority === 'urgent' ? ' urg' : ''}" id="topFleet" style="--pc:${p[2]}" data-tip="${esc(n.length + ' Fleet ' + (n.length === 1 ? 'task needs' : 'tasks need') + ' you\nmost urgent: ' + p[1] + ' · #' + n[0].id + ' ' + n[0].title)}"><i></i><b>艦隊</b>${n.length}</button>`; })()}
     ${M.wrapped ? '' : `<span class="chip ro" data-tip="${esc('Started outside Terrain wrapper, so the console can only watch.\nStart it with ' + eng.cliHint + ' to send prompts and answer from here.')}">WATCH ONLY</span>`}
     <span class="chip mono hide-s" title="cwd">${esc(M.cwd)}</span>
     <span class="chip mono" title="branch">⎇ ${esc(M.branch)}</span>
@@ -1562,7 +1574,6 @@ function renderTop(){
     ${rcCap ? (M.wrapped ? `<button class="chip rc${M.remote ? ' on' : ''}" id="topRc" data-tip="${esc(M.remote ? 'Remote Control is on: this session is reachable from claude.ai/code and your phone.\nClick to disconnect (sends /remote-control).' : 'Control this session from your phone or claude.ai/code.\nSends /remote-control.')}"><i></i>${M.remote ? 'RC ON' : 'RC'}</button>${M.remoteUrl ? `<a class="chip rcl" href="${esc(M.remoteUrl)}" target="_blank" rel="noopener" data-tip="Open this session on claude.ai/code">↗</a>` : ''}` : M.remote ? `<span class="chip rc on"><i></i>RC ON</span>${M.remoteUrl ? `<a class="chip rcl" href="${esc(M.remoteUrl)}" target="_blank" rel="noopener" data-tip="Open this session on claude.ai/code">↗</a>` : ''}` : '') : ''}
     <span class="clock" id="clk">${clockStr()}</span>`;
   if ($('#topEng') && canSwap) $('#topEng').onclick = e => { e.stopPropagation(); toggleSwapPop(e.currentTarget); };
-  if ($('#topFleet')) $('#topFleet').onclick = () => { const pn = $('#fleetPn'); if (pn){ scrollWithin($('#right'), pn, { block:'start', pad:8 }); if (!reduced) pn.animate([{ boxShadow:'0 0 0 2px var(--pc,#FFD84D)' }, { boxShadow:'0 0 0 0 transparent' }], { duration:900 }); } };
   if ($('#topRc')) $('#topRc').onclick = () => act('prompt', { text:'/remote-control' }).then(() => toast(M.remote ? 'Disconnecting Remote Control' : 'Starting Remote Control')).catch(e => toast(e.message));
   if ($('#topUpd')) $('#topUpd').onclick = () => toast(eng.label + ' ' + F.update.latest + ' is installed · restart this session to use it');
   if ($('#topAlert')) $('#topAlert').onclick = () => setState(F.question ? 'question' : 'permission');
@@ -2496,25 +2507,22 @@ function renderPalette(){
 /* =================== TELEMETRY =================== */
 function renderRight(){
   if (!F) return;
-  // while the Fleet opens or closes, its neighbours are mid-animation: redraw them once it's done
-  if (performance.now() < rightHeldUntil){ clearTimeout(renderRight.t); renderRight.t = setTimeout(renderRight, rightHeldUntil - performance.now() + 20); return; }
-  const C = F.context, M = F.meta;
-  const pct = C.used / C.window;
-  const toAC = C.window * C.autocompactAt - C.used;
-  const segCols = ['var(--sys)', 'var(--cyan)', 'var(--green)', 'var(--cream)'];
-  const N = 50; let cells = '';
-  const bounds = []; let acc = 0; C.breakdown.forEach(b => { acc += b.tokens; bounds.push(acc / C.window); });
-  for (let k = 0; k < N; k++){
-    const mid = (k + 0.5) / N;
-    if (mid <= pct){ const bi = bounds.findIndex(b => mid <= b); cells += `<i style="background:${segCols[bi < 0 ? 3 : bi]};opacity:${0.55 + 0.45 * (k / N)}"></i>`; }
-    else cells += `<i class="${mid > C.autocompactAt ? 'th' : ''}"></i>`;
-  }
-  const leg = C.breakdown.map((b, j) => `<span><i style="background:${segCols[j]}"></i>${esc(b.label)}<b>${fmtK(b.tokens)}</b></span>`).join('');
   const lim = (L, id) => {
-    const on = Math.round(L.usedPct / 5);
-    return `<div class="lim"><span class="ln">${esc(L.label)}</span><b>${L.usedPct}%</b>
-      <div class="lbar${L.usedPct >= 60 ? ' warn' : ''}">${Array.from({ length:20 }, (_, j) => `<i class="${j < on ? 'on' : ''}"></i>`).join('')}</div>
-      <span class="cd" title="resets in" data-tick="rl:${id}">${L.resetsInSeconds != null ? dhms(L.resetsInSeconds) : ''}</span></div>`;
+    const used = Math.max(0, Math.min(100, Math.round(L.usedPct)));
+    const left = Math.max(0, 100 - used);
+    const tier = used >= 85 ? ' crit' : used >= 60 ? ' warn' : '';
+    const segs = 25, on = Math.round(used / (100 / segs));
+    const resetHtml = L.resetsInSeconds != null
+      ? `<span class="cd-wrap">RESETS <span class="cd" data-tick="rl:${id}">${dhms(L.resetsInSeconds)}</span></span>`
+      : '';
+    return `<div class="lim${tier}">
+      <div class="lim-hd"><span class="ln">${esc(L.label)}</span>${resetHtml}</div>
+      <div class="lim-row">
+        <div class="lim-pct">${used}<small>%</small></div>
+        <div class="lbar${tier}">${Array.from({ length:segs }, (_, j) => `<i class="${j < on ? 'on' : ''}"></i>`).join('')}</div>
+      </div>
+      <div class="lim-sub"><span><b>${left}%</b> REMAINING</span><span>${tier === ' crit' ? 'NEAR CAP' : tier === ' warn' ? 'ELEVATED' : 'NOMINAL'}</span></div>
+    </div>`;
   };
   const tg = { completed:'✓', in_progress:'▶', pending:'○' };
   const todos = F.todos.map((t, j) => `<div class="todo ${t.status}" title="${esc(t.text)}"><span class="g">${tg[t.status] || '?'}</span><span class="tx">${pad(j + 1)} ${esc(t.text)}</span></div>`).join('');
@@ -2542,13 +2550,7 @@ function renderRight(){
   }).join('');
   const conn = (F.mcpServers || []).filter(m => m.status === 'connected').length;
   $('#rightRest').innerHTML = `
-    <div class="pn"><div class="ph">Context <span class="jp">文脈</span><span class="meta">/context · /cost</span></div><div class="pb">
-      <div class="ctxTop"><div class="big">${Math.round(pct * 100)}<small>%</small></div>
-        <div class="ctxN"><b>${fmtK(C.used)}</b> / ${fmtK(C.window)} tok<br><span style="color:#FF9C9C">${fmtK(toAC)}</span> to autocompact @${Math.round(C.autocompactAt * 100)}%</div></div>
-      <div class="cells">${cells}<span class="ac" style="left:${C.autocompactAt * 100}%"></span></div>
-      <div class="cleg">${leg}</div>
-      <div class="mtr"><div data-tip="${esc(curEngine().label + '\'s own estimate, at API list prices.\nEvery step re-reads the whole conversation,\nso a long session costs more per step.')}">COST<b>${M.costUsd != null ? '$' + M.costUsd.toFixed(2) : '—'}</b></div><div>WALL<b data-tick="wall">${hms(M.wallSeconds)}</b></div><div>API<b>${M.apiSeconds != null ? hms(M.apiSeconds) : '—'}</b></div><div>LINES<b><span class="p">+${M.linesAdded}</span><span class="m">−${M.linesRemoved}</span></b></div></div></div></div>
-    <div class="pn"><div class="ph">Limits <span class="jp">制限</span><span class="meta">/usage · resets in</span></div><div class="pb">${F.rateLimits.session || F.rateLimits.weekly ? (F.rateLimits.session ? lim(F.rateLimits.session, 'session') : '') + (F.rateLimits.weekly ? lim(F.rateLimits.weekly, 'weekly') : '') : `<div class="empty">Reported by the status line of sessions started with ${esc(curEngine().cliHint)}</div>`}</div></div>
+    <div class="pn lim-hero"><div class="ph">Limits <span class="jp">制限</span><span class="meta">/usage · quota</span></div><div class="pb">${F.rateLimits.session || F.rateLimits.weekly ? (F.rateLimits.session ? lim(F.rateLimits.session, 'session') : '') + (F.rateLimits.weekly ? lim(F.rateLimits.weekly, 'weekly') : '') : `<div class="empty">Reported by the status line of sessions started with ${esc(curEngine().cliHint)}</div>`}</div></div>
     ${prPanel()}
     <div class="pn"><div class="ph">Sequence <span class="jp">工程</span><span class="meta">${F.todos.filter(t => t.status === 'completed').length}/${F.todos.length} DONE</span></div><div class="pb" style="padding-top:4px;padding-bottom:5px">${todos || `<div class="empty">No plan yet. ${esc(curEngine().label)} writes one for multi-step work.</div>`}</div></div>
     <div class="pn"><div class="ph">Subagents <span class="jp">分体</span><span class="meta">${F.subagents.filter(a => a.status === 'running').length} ACTIVE · /agents</span></div><div class="pb" style="padding-top:1px;padding-bottom:2px">${ags || '<div class="empty" style="padding:3px 0">None yet</div>'}</div></div>
@@ -5736,7 +5738,7 @@ $('#mcpMod').addEventListener('click', e => {
   }
 });
 
-$('#fleetHost').addEventListener('click', e => {
+if ($('#fleetHost')) $('#fleetHost').addEventListener('click', e => {
   const b = e.target.closest('[data-fleet]');
   if (b){
     const a = b.dataset.fleet;
@@ -5808,25 +5810,23 @@ window.addEventListener('keydown', e => {
 }, true);
 window.addEventListener('message', e => { if (e.origin === location.origin && e.data && e.data.cui === 'fleet-mode-exit') closeFleetMode(); });
 // the brain feed takes seconds when its cache is cold: start it warming as the pointer reaches the button
-$('#fleetHost').addEventListener('pointerover', e => {
-  if (!e.target.closest('[data-fleet="mode"]') || Date.now() - fmWarmAt < 8000) return;
-  fmWarmAt = Date.now(); fetch(`/api/fleet/brain?t=${encodeURIComponent(TOKEN)}`, { cache:'no-store' }).catch(() => {});
-});
-$('#fleetHost').addEventListener('input', e => {
-  const ta = e.target.closest('textarea[data-reply]'); if (!ta) return;
-  if (ta.value.trim()) fleetDrafts.set(+ta.dataset.reply, { text:ta.value, mode:ta.dataset.mode, at:Date.now() }); else fleetDrafts.delete(+ta.dataset.reply);
-  saveDrafts();
-});
-// drafts from earlier visits; a message box with one waiting opens by itself
-for (const [id, d] of Object.entries(readDrafts('terrain.drafts.fleet'))){ fleetDrafts.set(+id, d); if (d.mode === 'message') fleetMsgOpen.add(+id); }
-$('#fleetHost').addEventListener('keydown', e => {
-  const ta = e.target.closest('textarea[data-reply]'); if (!ta) return;
-  if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)){ e.preventDefault(); sendFleetReply(+ta.dataset.reply, ta.dataset.mode); }
-  else if (e.key === 'Escape'){ e.stopPropagation(); ta.blur(); }
-});
-$('#fleetHost').addEventListener('focusout', () => setTimeout(() => { if (fleetHeld) renderFleet(); }, 0));
-setInterval(() => { if (!document.hidden) pollFleet(); }, 30000);
-document.addEventListener('visibilitychange', () => { if (!document.hidden) pollFleet(); });
+if ($('#fleetHost')){
+  $('#fleetHost').addEventListener('pointerover', e => {
+    if (!e.target.closest('[data-fleet="mode"]') || Date.now() - fmWarmAt < 8000) return;
+    fmWarmAt = Date.now(); fetch(`/api/fleet/brain?t=${encodeURIComponent(TOKEN)}`, { cache:'no-store' }).catch(() => {});
+  });
+  $('#fleetHost').addEventListener('input', e => {
+    const ta = e.target.closest('textarea[data-reply]'); if (!ta) return;
+    if (ta.value.trim()) fleetDrafts.set(+ta.dataset.reply, { text:ta.value, mode:ta.dataset.mode, at:Date.now() }); else fleetDrafts.delete(+ta.dataset.reply);
+    saveDrafts();
+  });
+  $('#fleetHost').addEventListener('keydown', e => {
+    const ta = e.target.closest('textarea[data-reply]'); if (!ta) return;
+    if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)){ e.preventDefault(); sendFleetReply(+ta.dataset.reply, ta.dataset.mode); }
+    else if (e.key === 'Escape'){ e.stopPropagation(); ta.blur(); }
+  });
+  $('#fleetHost').addEventListener('focusout', () => setTimeout(() => { if (fleetHeld) renderFleet(); }, 0));
+}
 
 $('#prompt').addEventListener('input', e => { if (e.target.id === 'inp' && promptDraftKey){ clearTimeout(promptT); promptT = setTimeout(stashPrompt, 250); } });
 // closing or reloading the window: write anything still waiting
@@ -7233,7 +7233,6 @@ if (!reduced) requestAnimationFrame(fxFrame);
 let beat = 0;
 if (!reduced) setInterval(() => { beat++; document.body.classList.toggle('bt', beat % 2 === 1); }, 550);
 connect();
-pollFleet();
 } catch (e){ showErr(e); }
 })();
 </script>

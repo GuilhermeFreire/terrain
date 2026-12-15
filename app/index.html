@@ -782,6 +782,15 @@ body.offline #offline{display:block}
 .mdl li{margin:2px 0}
 .mdl li.sub{margin-left:16px}
 pre.mdc{margin:6px 0 8px;padding:7px 9px;background:rgba(0,0,0,.45);border-left:2px solid var(--line2);font:12.5px/1.45 var(--mono);color:#D8DEE8;white-space:pre;overflow-x:auto}
+.mdcw{position:relative;margin:6px 0 8px}
+.mdcw pre.mdc{margin:0;padding-right:76px}
+.mdc-bar{position:absolute;top:5px;right:6px;z-index:2;display:flex;align-items:center;gap:5px}
+.mdc-lang{font:700 9.5px/1 var(--cond);letter-spacing:.14em;text-transform:uppercase;color:var(--dim2);padding:3px 4px;background:rgba(4,8,16,.78);pointer-events:none}
+.mdc-cp{font:700 10px/1 var(--cond);letter-spacing:.14em;color:var(--dim);border:1px solid var(--line2);background:rgba(6,12,20,.9);padding:3px 6px;cursor:pointer;opacity:.75;transition:opacity .14s,color .14s,border-color .14s,background .14s}
+.mdcw:hover .mdc-cp,.mdc-cp:focus-visible,.mdc-cp.ok{opacity:1}
+.mdc-cp:hover{color:#fff;border-color:var(--cream);background:rgba(14,24,38,.96)}
+.mdc-cp.ok{color:#04060c;border-color:var(--green);background:var(--green)}
+.pane.side .mdc-bar{display:none}
 .katex{font-size:1.08em;color:#F6F2E6}
 .katex-error{color:#FFB07C!important}
 .mdh .katex,.mdt th .katex,.tp th .katex{text-transform:none;letter-spacing:0;font-weight:400;color:inherit}
@@ -2119,14 +2128,16 @@ function md(src, opt = {}){
     const l = L[i];
     if (/^\s*```/.test(l)){
       const s0 = i + 1;
+      const lang = l.replace(/^\s*```/, '').trim().split(/\s+/)[0] || '';
       const b = []; i++;
       while (i < L.length && !/^\s*```/.test(L[i])) b.push({ ln:i + 1, txt:L[i++] });
       const s1 = i + 1;
       if (i < L.length) i++;
+      const bar = `<div class="mdc-bar">${lang ? `<span class="mdc-lang">${esc(lang)}</span>` : ''}<button class="mdc-cp" type="button" data-tip="Copy code to clipboard">⧉ COPY</button></div>`;
       if (hl0 != null && ov(s0, s1)){
-        out += `<pre class="mdc">${b.map(x => `<span class="fcl${ov(x.ln, x.ln) ? ' fhl' : ''}" data-l0="${x.ln}">${esc(x.txt) || ' '}</span>`).join('')}</pre>`;
+        out += `<div class="mdcw">${bar}<pre class="mdc">${b.map(x => `<span class="fcl${ov(x.ln, x.ln) ? ' fhl' : ''}" data-l0="${x.ln}"${x.txt ? '' : ' data-empty="1"'}>${esc(x.txt) || ' '}</span>`).join('')}</pre></div>`;
       } else {
-        out += `<pre class="mdc">${esc(b.map(x => x.txt).join('\n'))}</pre>`;
+        out += `<div class="mdcw">${bar}<pre class="mdc">${esc(b.map(x => x.txt).join('\n'))}</pre></div>`;
       }
       continue;
     }
@@ -4840,6 +4851,24 @@ async function copyText(text, what){
   try { await navigator.clipboard.writeText(text); toast('Copied · ' + what); }
   catch { toast('The browser blocked the clipboard'); }
 }
+document.addEventListener('click', e => {
+  const btn = e.target.closest('.mdc-cp');
+  if (!btn) return;
+  e.preventDefault();
+  e.stopPropagation();
+  const wrap = btn.closest('.mdcw');
+  const pre = wrap && wrap.querySelector('pre.mdc');
+  if (!pre) return;
+  const fcls = pre.querySelectorAll('.fcl');
+  const txt = fcls.length
+    ? [...fcls].map(el => el.dataset.empty === '1' ? '' : el.textContent).join('\n')
+    : pre.textContent;
+  copyText(txt, 'code');
+  btn.classList.add('ok');
+  btn.textContent = '✓ COPIED';
+  clearTimeout(btn._cpT);
+  btn._cpT = setTimeout(() => { btn.classList.remove('ok'); btn.textContent = '⧉ COPY'; }, 1400);
+}, true);
 
 /* ---- progress pane: live bars for the session's jobs, and its subagents ---- */
 // server/progress.mjs reads the jobs' output (tqdm's lines, "PROGRESS id done/total label" lines) and the subagents'

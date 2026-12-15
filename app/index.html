@@ -2436,6 +2436,7 @@ function renderPrompt(){
     const uris = extractFileUris(dt);
     if (uris.length){ insertPathsAtCursor(uris); toast(`Inserted ${uris.length} file path${uris.length === 1 ? '' : 's'} at cursor`); }
   });
+  inp.addEventListener('input', () => { if (!histNav){ histIdx = -1; histDraft = ''; } });
   inp.addEventListener('keydown', e => {
     if (state === 'palette'){
       const items = $$('.pi');
@@ -2449,6 +2450,29 @@ function renderPrompt(){
       }
       if (e.key === 'Tab' && !e.shiftKey){ e.preventDefault(); if (items[on] && items[on].dataset.n){ inp.value = items[on].dataset.n + ' '; setState(HOME, true); } return; }
       if (e.key === 'Enter' && !e.shiftKey){ e.preventDefault(); if (items[on] && items[on].dataset.n) inp.value = items[on].dataset.n; setState(HOME, true); sendPrompt(); return; }
+    }
+    if (!e.shiftKey && !e.altKey && !e.ctrlKey && !e.metaKey && state !== 'palette'){
+      const ss = inp.selectionStart, se = inp.selectionEnd;
+      if (e.key === 'ArrowUp' && ss === se && (!inp.value || !inp.value.slice(0, ss).includes('\n'))){
+        if (!inp.value && histIdx < 0 && F && F.queued && F.queued.length && F.meta.wrapped){
+          e.preventDefault(); popQueuedToPrompt(); return;
+        }
+        const hist = promptHistory();
+        if (hist.length){
+          e.preventDefault();
+          if (histIdx < 0){ histDraft = inp.value; histIdx = hist.length - 1; }
+          else if (histIdx > 0){ histIdx--; }
+          applyHistoryText(hist[histIdx]);
+          return;
+        }
+      }
+      if (e.key === 'ArrowDown' && histIdx >= 0 && ss === se && !inp.value.slice(se).includes('\n')){
+        const hist = promptHistory();
+        e.preventDefault();
+        if (histIdx + 1 < hist.length){ histIdx++; applyHistoryText(hist[histIdx]); }
+        else { histIdx = -1; applyHistoryText(histDraft); histDraft = ''; }
+        return;
+      }
     }
     if (e.key === 'Enter' && !e.shiftKey){ e.preventDefault(); sendPrompt(); return; }
     if (e.key === 'Escape' && !inp.value && state !== 'palette'){ e.preventDefault(); e.stopPropagation(); interrupt(); }
@@ -2473,9 +2497,48 @@ async function act(kind, body){
   return j;
 }
 function needLink(){ if (F && F.meta.wrapped) return true; toast(`Watch only · start this session with ${curEngine().cliHint} to drive it from here`); return false; }
-// the prompt box's unsent text, per logical session
+// the prompt box's unsent text & sent-message ↑/↓ history, per logical session
 const promptKey = () => F && F.meta ? (F.meta.logicalId || (F.meta.pid + '@' + F.meta.startedAt)) : null;
 let promptDraftKey = null;
+const sentHistory = new Map();
+let histIdx = -1, histDraft = '', histNav = false, popQueueBusy = false;
+function promptHistory(){
+  const out = [];
+  const push = t => {
+    const s = String(t || '').trim();
+    if (!s) return;
+    if (out[out.length - 1] !== s) out.push(s);
+  };
+  for (const ev of (F && F.transcript) || []) if (ev.kind === 'user' && ev.text) push(ev.text);
+  const k = promptKey();
+  for (const t of (k && sentHistory.get(k)) || []) push(t);
+  return out;
+}
+function applyHistoryText(text){
+  const inp = $('#inp'); if (!inp) return;
+  histNav = true;
+  inp.value = text || '';
+  inp.dispatchEvent(new Event('input', { bubbles:true }));
+  histNav = false;
+  const n = inp.value.length;
+  inp.setSelectionRange(n, n);
+  stashPrompt();
+}
+async function popQueuedToPrompt(){
+  if (popQueueBusy || !needLink()) return;
+  popQueueBusy = true;
+  try {
+    const j = await act('pop-queue', {});
+    if (j && j.text){
+      const k = promptKey(), arr = k && sentHistory.get(k);
+      if (arr && arr.length && arr[arr.length - 1] === j.text.trim()) arr.pop();
+      histIdx = -1; histDraft = '';
+      applyHistoryText(j.text);
+      toast('Pulled queued message back to edit');
+    }
+  } catch (e){ toast(e.message); }
+  finally { popQueueBusy = false; }
+}
 function stashPrompt(){
   const inp = $('#inp'); if (!inp || !promptDraftKey) return;
   const all = readDrafts('terrain.drafts.prompt');
@@ -2485,6 +2548,7 @@ function stashPrompt(){
 function restorePrompt(){
   const inp = $('#inp'), k = promptKey(); if (!inp || !k) return;
   promptDraftKey = k;
+  histIdx = -1; histDraft = '';
   const d = readDrafts('terrain.drafts.prompt')[k];
   inp.value = d ? d.text : '';
   inp.dispatchEvent(new Event('input', { bubbles:true }));
@@ -2494,6 +2558,14 @@ async function sendPrompt(){
   const inp = $('#inp'), text = inp.value;
   if (!text.trim() || !needLink()) return;
   inp.value = '';
+  histIdx = -1; histDraft = '';
+  const k = promptKey();
+  if (k){
+    const arr = sentHistory.get(k) || [];
+    if (arr[arr.length - 1] !== text.trim()) arr.push(text.trim());
+    if (arr.length > 50) arr.shift();
+    sentHistory.set(k, arr);
+  }
   try {
     await act('prompt', { text }); follow = true;
     stashPrompt();
@@ -3648,7 +3720,7 @@ function renderQueue(){
   const Q = (F && F.queued) || [], sig = JSON.stringify(Q);
   if (sig === queueSig) return;
   queueSig = sig;
-  $('#queued').innerHTML = !Q.length ? '' : `<div class="qh2"><span class="jp">未読</span>QUEUED · ${Q.length}<em>${esc(curEngine().shortLabel)} READS ${Q.length > 1 ? 'THEM' : 'IT'} AT ITS NEXT STEP</em></div>` + Q.map(q =>
+  $('#queued').innerHTML = !Q.length ? '' : `<div class="qh2"><span class="jp">未読</span>QUEUED · ${Q.length}<em>${esc(curEngine().shortLabel)} READS ${Q.length > 1 ? 'THEM' : 'IT'} AT ITS NEXT STEP · ↑ TO EDIT</em></div>` + Q.map(q =>
     `<div class="qm"><div class="ql"><span class="unr"><i class="blinkS">◌</i> NOT READ YET</span><span class="org ${esc(q.origin)}">${q.origin === 'console' ? '◉ CONSOLE' : '⌨ TERMINAL'}</span><span class="t">${esc(q.ts)}</span></div>${esc(q.text)}</div>`).join('');
 }
 

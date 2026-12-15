@@ -763,6 +763,34 @@ class Session {
     this.write(KEYS[name]);
   }
 
+  async popQueued() {
+    const visible = this.queue.filter(q => !q.hidden);
+    if (!visible.length) return { ok: true, text: '' };
+    let text = '';
+    if (this.engine.capabilities.nativeQueue) {
+      text = visible.map(q => q.text).join('\n');
+      this.queue = this.queue.filter(q => q.hidden);
+    } else {
+      const last = visible[visible.length - 1];
+      text = last.text;
+      const idx = this.queue.lastIndexOf(last);
+      if (idx >= 0) this.queue.splice(idx, 1);
+    }
+    this.rev++;
+    this.hub.changed(this);
+    if (this.conn) {
+      this.write(KEYS.up);
+      await sleep(140);
+      const lines = text.split('\n').length;
+      for (let i = 0; i < Math.min(lines + 2, 16); i++) {
+        this.write('\x05\x15');
+        if (i < lines) this.write('\x7f');
+        await sleep(25);
+      }
+    }
+    return { ok: true, text };
+  }
+
   async answer({ choice, choices, text }) {
     const p = this.pending;
     if (p && p.kind === 'question') {

@@ -191,7 +191,7 @@ async function handler(req, res) {
     }
     if (p === '/api/sessions/new') return send(res, 200, await hub.launch(await readBody(req)));
     if (p === '/api/fleet/reply') return send(res, 200, await fleetReply(await readBody(req)));
-    const m = p.match(/^\/api\/session\/([\w-]+)\/(prompt|key|answer|menu|html|file|end|swap|restart|mcp|tag)$/);
+    const m = p.match(/^\/api\/session\/([\w-]+)\/(prompt|key|answer|menu|html|file|end|swap|restart|mcp|tag|pop-queue)$/);
     if (!m) return send(res, 404, { error: 'not found' });
     const body = await readBody(req);
     if (m[2] === 'swap') return send(res, 200, await hub.swap(m[1], body));
@@ -199,6 +199,7 @@ async function handler(req, res) {
     const s = hub.get(m[1]);
     if (!s) return send(res, 404, { error: 'That session has ended.' });
     if (m[2] === 'prompt') await s.prompt(body.text);
+    else if (m[2] === 'pop-queue') return send(res, 200, await s.popQueued());
     else if (m[2] === 'key') s.key(body.key);
     else if (m[2] === 'menu') await s.menu(body.n);
     else if (m[2] === 'html') return send(res, 200, s.page(body.target));

@@ -22,6 +22,7 @@ import {
 } from './engines/base.mjs';
 import { getEngine, listEngines, listPublicEngines, resolveEngineId } from './engines/index.mjs';
 import { LogicalStore, buildDigestMarkdown } from './handoff.mjs';
+import { isNotesSyncSessionId } from './notes-sync.mjs';
 
 const RUN_DIR = path.join(HOME, '.claude-ui', 'run');
 const CUI = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', 'bin', 'cui');
@@ -33,11 +34,30 @@ const MIME = {
   '.js': 'text/javascript; charset=utf-8', '.mjs': 'text/javascript; charset=utf-8', '.json': 'application/json',
   '.csv': 'text/csv; charset=utf-8', '.tsv': 'text/tab-separated-values; charset=utf-8', '.txt': 'text/plain; charset=utf-8',
   '.md': 'text/plain; charset=utf-8', '.svg': 'image/svg+xml', '.png': 'image/png', '.jpg': 'image/jpeg',
-  '.jpeg': 'image/jpeg', '.gif': 'image/gif', '.webp': 'image/webp', '.ico': 'image/x-icon',
+  '.jpeg': 'image/jpeg', '.jfif': 'image/jpeg', '.gif': 'image/gif', '.webp': 'image/webp', '.avif': 'image/avif',
+  '.bmp': 'image/bmp', '.ico': 'image/x-icon', '.apng': 'image/apng',
   '.woff': 'font/woff', '.woff2': 'font/woff2', '.ttf': 'font/ttf', '.wasm': 'application/wasm',
   '.mp4': 'video/mp4', '.webm': 'video/webm', '.mp3': 'audio/mpeg', '.wav': 'audio/wav',
   '.pdf': 'application/pdf', '.parquet': 'application/octet-stream', '.geojson': 'application/geo+json',
 };
+
+const IMAGE_MIME = {
+  '.png': 'image/png', '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.jfif': 'image/jpeg',
+  '.gif': 'image/gif', '.webp': 'image/webp', '.svg': 'image/svg+xml', '.avif': 'image/avif',
+  '.bmp': 'image/bmp', '.ico': 'image/x-icon', '.apng': 'image/apng',
+};
+
+function detectImageMime(ext, headBuf) {
+  if (IMAGE_MIME[ext]) return IMAGE_MIME[ext];
+  if (!headBuf || headBuf.length < 4) return null;
+  if (headBuf.length >= 8 && headBuf[0] === 0x89 && headBuf[1] === 0x50 && headBuf[2] === 0x4e && headBuf[3] === 0x47
+    && headBuf[4] === 0x0d && headBuf[5] === 0x0a && headBuf[6] === 0x1a && headBuf[7] === 0x0a) return 'image/png';
+  if (headBuf[0] === 0xff && headBuf[1] === 0xd8 && headBuf[2] === 0xff) return 'image/jpeg';
+  if (headBuf.length >= 6 && (headBuf.subarray(0, 6).toString('ascii') === 'GIF87a' || headBuf.subarray(0, 6).toString('ascii') === 'GIF89a')) return 'image/gif';
+  if (headBuf.length >= 12 && headBuf.subarray(0, 4).toString('ascii') === 'RIFF' && headBuf.subarray(8, 12).toString('ascii') === 'WEBP') return 'image/webp';
+  if (headBuf[0] === 0x42 && headBuf[1] === 0x4d) return 'image/bmp';
+  return null;
+}
 
 // --- multi-terrain root discovery & directory maps (git repos, projects, and plain folders) --------
 const SKIP_DIRS = new Set(['.git', 'node_modules', '.venv', 'venv', '__pycache__', '.pytest_cache', '.mypy_cache', '.next', '.nuxt', 'dist', 'build', 'target', '.cache', '.turbo', '.idea', '.DS_Store']);
@@ -331,6 +351,7 @@ class Session {
     this.carriedTitle = null;
     this.fileKey = crypto.createHmac('sha256', hub.secret).update('files:' + logicalId).digest('hex').slice(0, 24);
     this.fileRoots = new Set();
+    this.localImages = new Map();
     this.reset(reg.sessionId);
   }
 
@@ -898,8 +919,15 @@ class Session {
     return { kind: 'file', url: `${this.hub.filesBase || ''}/files/${this.fileKey}${p.split('/').map(encodeURIComponent).join('/')}`, path: tilde(p), abs: p };
   }
 
-  // Read a local text/markdown file referenced by a link in a message (e.g. file:///path/to/doc.md#L285-L371)
-  readFile(target) {
+  registerLocalImage(absPath, mime) {
+    const key = crypto.createHash('sha256').update(absPath).digest('hex').slice(0, 16);
+    this.localImages.set(key, { abs: absPath, mime });
+    if (this.localImages.size > 120) this.localImages.delete(this.localImages.keys().next().value);
+    return key;
+  }
+
+  // Read a local text/markdown/image file referenced by a link in a message or pane (e.g. file:///path/to/doc.md#L285-L371 or plots/fig.png)
+  readFile(target, baseDir) {
     let raw = String(target || '').trim();
     if (!raw) throw new Error('No file specified.');
     if (/^https?:\/\//i.test(raw)) throw new Error('Web links open in the browser, not a file pane.');
@@ -910,7 +938,7 @@ class Session {
     if (hashM) {
       lineStart = +hashM[1];
       lineEnd = hashM[2] ? +hashM[2] : lineStart;
-      raw = raw.slice(0, hashM.index);
+      raw = raw.slice(0, hashM.index).replace(/\?.*$/, '');
     } else {
       raw = raw.replace(/[?#].*$/, '');
       const colM = raw.match(/:(\d+)(?:-(\d+))?$/);
@@ -925,7 +953,16 @@ class Session {
     let p = raw.replace(/^file:\/\//i, '');
     try { p = decodeURIComponent(p); } catch {}
     p = p.replace(/^~(?=\/|$)/, HOME);
-    if (!path.isAbsolute(p)) p = path.resolve(this.cwd || HOME, p);
+    if (!path.isAbsolute(p)) {
+      const cleanBase = typeof baseDir === 'string' && path.isAbsolute(baseDir) ? path.normalize(baseDir) : null;
+      if (cleanBase) {
+        const fromBase = path.resolve(cleanBase, p);
+        if (fs.existsSync(fromBase)) p = fromBase;
+        else p = path.resolve(this.cwd || HOME, p);
+      } else {
+        p = path.resolve(this.cwd || HOME, p);
+      }
+    }
     p = path.normalize(p);
 
     // Guard against obvious secret/credential files
@@ -942,6 +979,47 @@ class Session {
     try { st = fs.statSync(p); } catch { throw new Error('No such file: ' + tilde(p)); }
     if (!st.isFile()) throw new Error('Not a file: ' + tilde(p));
 
+    const ext = path.extname(p).toLowerCase();
+    let imgMime = IMAGE_MIME[ext] || null;
+    if (!imgMime && st.size > 0) {
+      const hdr = Buffer.alloc(Math.min(st.size, 16));
+      const hfd = fs.openSync(p, 'r');
+      try { fs.readSync(hfd, hdr, 0, hdr.length, 0); } finally { fs.closeSync(hfd); }
+      imgMime = detectImageMime(ext, hdr);
+    }
+
+    if (imgMime) {
+      const imageKey = this.registerLocalImage(p, imgMime);
+      const isSvg = imgMime === 'image/svg+xml';
+      let svgExtra = {};
+      if (isSvg) {
+        const MAX_SVG = 512 * 1024;
+        const readLen = Math.min(st.size, MAX_SVG);
+        const buf = Buffer.alloc(readLen);
+        const fd = fs.openSync(p, 'r');
+        try { fs.readSync(fd, buf, 0, readLen, 0); } finally { fs.closeSync(fd); }
+        const content = buf.toString('utf8');
+        svgExtra = {
+          content,
+          lineCount: content ? content.split('\n').length : 0,
+          truncated: st.size > MAX_SVG,
+        };
+      }
+      return Object.assign({
+        path: tilde(p),
+        abs: p,
+        name: path.basename(p),
+        ext,
+        isImage: true,
+        isSvg,
+        mime: imgMime,
+        size: st.size,
+        mtimeMs: st.mtimeMs,
+        imageKey,
+        isMarkdown: false,
+      }, svgExtra);
+    }
+
     const MAX_BYTES = 512 * 1024;
     const readLen = Math.min(st.size, MAX_BYTES);
     const buf = Buffer.alloc(readLen);
@@ -953,7 +1031,6 @@ class Session {
     if (sample.includes(0)) throw new Error('Binary file cannot be previewed as text: ' + path.basename(p));
 
     const content = buf.toString('utf8');
-    const ext = path.extname(p).toLowerCase();
     const isMarkdown = ext === '.md' || ext === '.mdx' || ext === '.markdown';
     const lineCount = content ? content.split('\n').length : 0;
     return {
@@ -1331,6 +1408,16 @@ export class Hub extends EventEmitter {
     this.port = port;
     this.secret = secret;
     this.logicals = new LogicalStore();
+    // Prune any previously leaked ephemeral notes-sync sessions from the persisted registry
+    let prunedSync = false;
+    for (const [lid, rec] of [...this.logicals.logicals.entries()]) {
+      const agySid = rec && rec.engines && rec.engines.antigravity && rec.engines.antigravity.sessionId;
+      if (agySid && isNotesSyncSessionId(agySid)) {
+        this.logicals.logicals.delete(lid);
+        prunedSync = true;
+      }
+    }
+    if (prunedSync) this.logicals.saveNow();
     this.sessions = new Map();       // pid -> Session
     this.byLogical = new Map();      // logicalId -> active Session
     this.carriedByLogical = new Map(); // logicalId -> carried snapshot across an active swap
@@ -1707,6 +1794,7 @@ export class Hub extends EventEmitter {
       if (!engId) continue;
       const ref = rec.engines && rec.engines[engId];
       if (!ref || !ref.sessionId) continue;
+      if (engId === 'antigravity' && isNotesSyncSessionId(ref.sessionId)) continue;
       const dedupeKey = `${engId}:${ref.sessionId}`;
       if (seen.has(dedupeKey)) continue;
       seen.add(dedupeKey);

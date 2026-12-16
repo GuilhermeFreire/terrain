@@ -547,6 +547,45 @@ svg .pulseO{animation:none}
 .pad-ft b{color:var(--cyan);font-weight:700}
 .mc.failed{color:#FFB0B0}
 
+/* ---------- notes sync panel ---------- */
+#notesSyncSlot,#notesSyncFallback{flex:none}
+#notesSyncSlot:empty,#notesSyncFallback:empty{display:none}
+.pn.ns-live{border-color:rgba(53,208,255,.48);background:linear-gradient(180deg,rgba(53,208,255,.075),rgba(7,12,22,.9) 62%)}
+.pn.ns-err{border-color:rgba(255,42,42,.45)}
+.ns-st{display:inline-flex;align-items:center;gap:5px;color:var(--c)}
+.ns-lamp{display:inline-block;width:6px;height:6px;background:var(--c);box-shadow:0 0 6px var(--c)}
+.bt .ns-lamp.blink{visibility:hidden}
+.ns-livebar{margin-bottom:7px;padding:6px 8px;border:1px solid rgba(53,208,255,.35);background:rgba(53,208,255,.07)}
+.ns-livebar .nl1{display:flex;align-items:center;gap:6px;font:700 10.5px/1.2 var(--cond);letter-spacing:.15em;color:var(--cyan);text-transform:uppercase}
+.ns-livebar .nl1 .el{margin-left:auto;font:500 11.5px/1 var(--mono);letter-spacing:0;color:var(--cream)}
+.ns-livebar .nl2{margin-top:3px;font:500 12px/1.3 var(--mono);color:var(--cream);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.ns-livebar .nl3{margin-top:2px;font:11px/1.3 var(--mono);color:var(--dim);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.ns-grid{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:6px}
+.ns-grid div{font:600 9.5px/1 var(--cond);letter-spacing:.14em;color:var(--dim);text-transform:uppercase}
+.ns-grid b{display:block;margin-top:3px;font:700 14px/1 var(--dot);letter-spacing:0;color:var(--cream);white-space:nowrap}
+.ns-grid b.ok{color:var(--green)}
+.ns-grid b.cy{color:var(--cyan)}
+.ns-grid b.wa{color:var(--orange)}
+.ns-spark-wrap{margin-top:7px;padding-top:6px;border-top:1px dashed rgba(151,160,177,.18)}
+.ns-spark-hd{display:flex;justify-content:space-between;align-items:baseline;font:600 9.5px/1 var(--cond);letter-spacing:.14em;color:var(--dim2);text-transform:uppercase;margin-bottom:4px}
+.ns-spark-hd b{color:var(--dim);font-weight:700}
+.ns-spark{display:flex;align-items:flex-end;gap:2px;height:20px}
+.ns-spark i{flex:1;min-height:2px;background:rgba(151,160,177,.18);cursor:default}
+.ns-spark i.on{background:var(--cyan);box-shadow:0 0 4px rgba(53,208,255,.28)}
+.ns-spark i.today{background:var(--green);box-shadow:0 0 5px rgba(var(--accent-rgb),.38)}
+.ns-foot{display:flex;align-items:center;gap:6px;margin-top:6px;font:11.5px/1.35 var(--mono);color:var(--dim)}
+.ns-foot .ns-sum{min-width:0;flex:1;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.ns-foot .ns-sum.err{color:#FF9C9C}
+.ns-pr{flex:none;padding:1px 5px;border:1px solid rgba(53,208,255,.4);font:700 9.5px/1.2 var(--cond);letter-spacing:.13em;color:var(--cyan);text-decoration:none}
+.ns-pr:hover{border-color:var(--cyan);background:rgba(53,208,255,.12)}
+.ns-wait{margin-top:4px;font:11px/1.35 var(--mono);color:var(--dim2);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.ns-wait b{font:700 9.5px/1 var(--cond);letter-spacing:.13em;color:var(--orange);margin-right:5px}
+.ns-hist{margin-top:6px;padding-top:5px;border-top:1px dashed rgba(151,160,177,.18);display:flex;flex-direction:column;gap:3px}
+.ns-hrow{display:grid;grid-template-columns:44px minmax(0,1fr) auto;gap:6px;align-items:baseline;font:11px/1.3 var(--mono);color:var(--dim)}
+.ns-hrow .dec{font:700 9.5px/1 var(--cond);letter-spacing:.12em;color:var(--c)}
+.ns-hrow .ttl{color:var(--cream);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.ns-hrow .tok{color:var(--dim);white-space:nowrap;text-align:right}
+
 /* ---------- permission ---------- */
 #perm,#ask{display:none;position:absolute;z-index:20;left:50%;transform:translateX(-50%)}
 body[data-state=permission] #perm{display:block}
@@ -1405,7 +1444,21 @@ body[data-state=menu] #menu{display:block}
 .pane.side .fbody{overflow:hidden;padding:8px 10px}
 .pane.side .fcode{font-size:10.5px;line-height:1.4}
 .pane.side .fline{grid-template-columns:34px minmax(0,1fr)}
-.pane.side .pbtn[data-pa=togglemd],.pane.side .pbtn[data-pa=copy],.pane.side .pbtn[data-pa=reload],.pane.side .flbadge{display:none}
+.pane.side .pbtn[data-pa=togglemd],.pane.side .pbtn[data-pa=toggleimg],.pane.side .pbtn[data-pa=zoomout],.pane.side .pbtn[data-pa=zoomfit],.pane.side .pbtn[data-pa=zoomin],.pane.side .pbtn[data-pa=imgbg],.pane.side .pbtn[data-pa=copy],.pane.side .pbtn[data-pa=reload],.pane.side .flbadge{display:none}
+.fbody.fimg{padding:8px;display:flex;flex-direction:column;overflow:hidden}
+.fimg-stage{position:relative;flex:1;min-height:0;display:flex;align-items:center;justify-content:center;background:#02040a;border:1px solid var(--line);overflow:hidden;user-select:none}
+.fimg-stage[data-bg=grid]{background-color:#131823;background-image:linear-gradient(45deg,#1d2433 25%,transparent 25%),linear-gradient(-45deg,#1d2433 25%,transparent 25%),linear-gradient(45deg,transparent 75%,#1d2433 75%),linear-gradient(-45deg,transparent 75%,#1d2433 75%);background-size:20px 20px;background-position:0 0,0 10px,10px -10px,-10px 0}
+.fimg-stage[data-bg=light]{background:#f4f5f7;border-color:rgba(151,160,177,.35)}
+.fimg-el{max-width:100%;max-height:100%;object-fit:contain;display:block;transform-origin:center center;will-change:transform}
+.fimg-stage.zoomed{cursor:grab}
+.fimg-stage.zoomed.dragging{cursor:grabbing}
+.fimg-stage.zoomed .fimg-el{max-width:none;max-height:none;object-fit:unset}
+.fimg-err{display:none;position:absolute;inset:0;place-items:center;padding:20px;background:var(--panel2);font:13px/1.5 var(--plex);color:var(--red);text-align:center}
+.fimg-stage.err .fimg-el{display:none}
+.fimg-stage.err .fimg-err{display:grid}
+.pane.side .fbody.fimg{padding:4px}
+.pane.side .fimg-stage{cursor:zoom-in}
+.pane.side .fimg-stage .fimg-el{max-width:100%!important;max-height:100%!important;object-fit:contain!important;transform:none!important}
 /* ---------- multi-terrain minimized corner maps & swap animation ---------- */
 .tdock{position:absolute;right:12px;bottom:76px;z-index:9;display:flex;flex-direction:column;align-items:flex-end;gap:6px;pointer-events:none;max-height:calc(100% - 170px);overflow-y:auto;scrollbar-width:none}
 .tdock:empty{display:none}
@@ -1489,7 +1542,7 @@ body[data-state=menu] #menu{display:block}
     </div>
     <div id="tl" class="pn"></div>
   </section>
-  <aside id="right"><div id="rightRest"></div></aside>
+  <aside id="right"><div id="rightRest"></div><div id="notesSyncFallback"></div></aside>
 </div>
 <div id="upd"></div>
 <div id="tip"></div>
@@ -2019,6 +2072,8 @@ function initComms(){
     if (ho){ openHtmlLink(ho.dataset.hopen, ho.dataset.title); return; }
     const fo = e.target.closest('[data-fopen]');
     if (fo){ e.stopPropagation(); openFileLink(fo.dataset.fopen, fo.dataset.title); return; }
+    const mi = e.target.closest('[data-imgsrc], [data-imgname]');
+    if (mi){ e.stopPropagation(); openImgChip(mi); return; }
     const am = e.target.closest('.ev.asst');
     if (am && !String(window.getSelection())){ const x = F.transcript[+am.dataset.i]; if (x){ msgPinned = x.key; msgDismissed.delete(x.key); userFocus = 'msg'; updatePanes(); } return; }
     const ev = e.target.closest('.ev.unk');
@@ -2026,12 +2081,15 @@ function initComms(){
   });
 }
 // a small Markdown renderer for Claude's replies: paragraphs, headings, lists, code, tables, quotes
+const IMG_EXT_RE = /\.(png|jpe?g|jfif|gif|webp|svg|avif|bmp|ico|apng)$/i;
+const isImagePath = p => IMG_EXT_RE.test(String(p || '').replace(/[?#].*$/, ''));
 function parseFileRef(raw){
   let u = String(raw || '').replace(/&amp;/g, '&').trim();
   let l0 = null, l1 = null;
   const hm = u.match(/#L?(\d+)(?:-L?(\d+))?$/i);
-  if (hm){ l0 = +hm[1]; l1 = hm[2] ? +hm[2] : l0; u = u.slice(0, hm.index); }
+  if (hm){ l0 = +hm[1]; l1 = hm[2] ? +hm[2] : l0; u = u.slice(0, hm.index).replace(/\?.*$/, ''); }
   else {
+    u = u.replace(/[?#].*$/, '');
     const cm = u.match(/:(\d+)(?:-(\d+))?$/);
     if (cm){ l0 = +cm[1]; l1 = cm[2] ? +cm[2] : l0; u = u.slice(0, cm.index); }
   }
@@ -2102,7 +2160,8 @@ function fileLinkBtn(label, href, rawTitle){
   const ref = parseFileRef(href);
   const titleAttr = rawTitle != null ? rawTitle : label;
   const showLn = ref.label && !new RegExp(`(?:#L|:)${ref.lineStart}\\b`).test(titleAttr);
-  return `<button class="flink" data-fopen="${href}" data-title="${titleAttr}" data-tip="Open in a pane · ${ref.clean}${ref.label ? ' (' + ref.label + ')' : ''}">${label}${showLn ? `<span class="fln">${ref.label}</span>` : ''}</button>`;
+  const tipPrefix = isImagePath(ref.clean) ? 'Open image in a pane' : 'Open in a pane';
+  return `<button class="flink" data-fopen="${href}" data-title="${titleAttr}" data-tip="${tipPrefix} · ${ref.clean}${ref.label ? ' (' + ref.label + ')' : ''}">${label}${showLn ? `<span class="fln">${ref.label}</span>` : ''}</button>`;
 }
 function inl(x){
   const stash = [];
@@ -2129,16 +2188,22 @@ function inl(x){
   const formatted = esc(noMath)
     .replace(/\*\*([^*]+)\*\*/g, '<b>$1</b>')
     .replace(/(^|[\s(])\*([^*\s][^*]*?)\*(?=[\s).,;:!?]|$)/g, '$1<i>$2</i>')
-    .replace(/!\[([^\]]*)\]\(([^)\s]+)\)/g, (m, alt, src) => `<button class="pchip mimg" data-imgname="${src.split('/').pop()}">▣ ${alt || 'image'} · ${src.split('/').pop()}</button>`)
+    .replace(/!\[([^\]]*)\]\(([^)\s]+)(?:\s+&quot;[^&]*&quot;)?\)/g, (m, alt, src) => {
+      const clean = src.replace(/[?#].*$/, '');
+      const baseName = clean.split('/').pop() || 'image';
+      const label = alt ? `${alt} · ${baseName}` : baseName;
+      const rawTitle = plain(alt) || baseName;
+      return `<button class="pchip mimg" data-imgsrc="${src}" data-imgname="${baseName}" data-title="${rawTitle}" data-tip="Open image in a pane · ${clean}">◫ ${label}</button>`;
+    })
     .replace(HLINK_RE, (m, t, u) => pageTarget(u.replace(/&amp;/g, '&')) ? `<button class="hchip" data-dpane="h:${u}"><span>⧉ ${t}</span><span class="st"></span></button>` : m)
     .replace(PLINK_RE, (m, t, u) => `<button class="hchip pgchip" data-dpane="prog" data-tip="${u}"><span>▰ ${t}</span><span class="st"></span></button>`)
     .replace(/\[([^\]]+)\]\(((?!https?:)[^)\s]+(?:#L?\d+(?:-L?\d+)?|:\d+(?:-\d+)?))\)/gi, (m, t, u) => fileLinkBtn(t, u, plain(t)))
     .replace(/\[([^\]]+)\]\(((?!https?:)[^)\s]+\.html?(?:[?#][^)\s]*)?)\)/gi, (m, t, u) => `<button class="hchip lite" data-hopen="${u}" data-title="${plain(t)}" data-tip="Open in a pane">⧉ ${t}</button>`)
     .replace(/\[([^\]]+)\]\((file:\/\/[^)\s]+)\)/gi, (m, t, u) => fileLinkBtn(t, u, plain(t)))
     .replace(/\[([^\]]+)\]\((https?:[^)\s]+)\)/g, '<a href="$2" target="_blank" rel="noopener">$1</a>')
-    .replace(/\[([^\]]+)\]\(((?![a-z][a-z0-9+.-]*:|#)[^)\s]+\.[a-z0-9]{1,10}(?:#L?\d+(?:-L?\d+)?|:\d+(?:-\d+)?)?)\)/gi, (m, t, u) => fileLinkBtn(t, u, plain(t)))
+    .replace(/\[([^\]]+)\]\(((?![a-z][a-z0-9+.-]*:|#)[^)\s]+\.[a-z0-9]{1,10}(?:\?[^)\s#]*)?(?:#L?\d+(?:-L?\d+)?|:\d+(?:-\d+)?)?)\)/gi, (m, t, u) => fileLinkBtn(t, u, plain(t)))
     // a bare address is clickable too (skipping links and tags made above)
-    .replace(/(<a\b[^>]*>[\s\S]*?<\/a>|<button\b[^>]*>[\s\S]*?<\/button>|<[^>]+>)|\b(https?:\/\/[^\s<]*[^\s<.,;:!?)\]'"])/g, (m, tag, u) => tag || `<a href="${u}" target="_blank" rel="noopener">${u}</a>`);
+    .replace(/(<a\b[^>]*>[\s\S]*?<\/a>|<button\b[^>]*>[\s\S]*?<\/button>|<[^>]+>)|\b((?:https?:\/\/|file:\/\/\/)[^\s<]*[^\s<.,;:!?)\]'"])/g, (m, tag, u) => tag || (/^file:\/\//i.test(u) ? fileLinkBtn(u, u, u.replace(/^file:\/\//i, '').replace(/[?#].*$/, '').split('/').pop() || u) : `<a href="${u}" target="_blank" rel="noopener">${u}</a>`));
   // 4) restore stashed code and KaTeX HTML
   return formatted.replace(/\uE000(\d+)\uE001/g, (_, k) => stash[+k].html);
 }
@@ -2672,11 +2737,157 @@ function renderRight(){
   $('#rightRest').innerHTML = `
     <div class="pn lim-hero"><div class="ph">Limits <span class="jp">制限</span><span class="meta">/usage · quota</span></div><div class="pb">${F.rateLimits.session || F.rateLimits.weekly ? (F.rateLimits.session ? lim(F.rateLimits.session, 'session') : '') + (F.rateLimits.weekly ? lim(F.rateLimits.weekly, 'weekly') : '') : `<div class="empty">Reported by the status line of sessions started with ${esc(curEngine().cliHint)}</div>`}</div></div>
     <div id="padSlot">${padPanelHtml()}</div>
+    <div id="notesSyncSlot">${notesSyncPanelHtml()}</div>
     ${prPanel()}
     <div class="pn"><div class="ph">Sequence <span class="jp">工程</span><span class="meta">${F.todos.filter(t => t.status === 'completed').length}/${F.todos.length} DONE</span></div><div class="pb" style="padding-top:4px;padding-bottom:5px">${todos || `<div class="empty">No plan yet. ${esc(curEngine().label)} writes one for multi-step work.</div>`}</div></div>
     <div class="pn"><div class="ph">Subagents <span class="jp">分体</span><span class="meta">${F.subagents.filter(a => a.status === 'running').length} ACTIVE · /agents</span></div><div class="pb" style="padding-top:1px;padding-bottom:2px">${ags || '<div class="empty" style="padding:3px 0">None yet</div>'}</div></div>
     <div class="pn"><div class="ph">Background <span class="jp">背景</span><span class="meta">${F.backgroundTasks.length} TASKS</span></div><div class="pb" style="padding-top:3px;padding-bottom:5px">${bgs || '<div class="empty">Nothing running</div>'}</div></div>
     <div class="pn"><div class="ph">MCP <span class="jp">接続</span><span class="meta">${conn}/${(F.mcpServers || []).length}${F.meta.wrapped ? `<button class="mcp-hbtn" data-mcpslash="1" data-tip="Send /mcp to this session for live status & OAuth">/MCP</button>` : ''}<button class="mcp-hbtn add" data-mcpopen="1" data-tip="Add, import, enable/disable, or remove MCP servers for ${esc(curEngine().label)}">+ MANAGE</button></span></div><div class="pb mcp">${mcp || `<div class="empty">No MCP servers configured for ${esc(curEngine().label)} · click <b>+ MANAGE</b> to add one</div>`}</div></div>`;
+  const fb = $('#notesSyncFallback'); if (fb) fb.innerHTML = '';
+}
+
+/* =================== NOTES SYNC =================== */
+let NOTES_SYNC = null, nsHistOpen = false, nsSig = '';
+const fmtTok = n => { const x = Number(n || 0); return x >= 1e6 ? (x / 1e6).toFixed(2).replace(/\.?0+$/, '') + 'M' : fmtK(x); };
+function notesSyncPanelHtml(){
+  const ns = NOTES_SYNC;
+  if (!ns || !ns.enabled) return '';
+  const live = !!ns.running;
+  const phase = String(ns.phase || 'idle');
+  const waiting = Array.isArray(ns.waitingSessions) ? ns.waitingSessions : [];
+  const stats = ns.tokenStats || {};
+  const today = stats.today || {};
+  const week = stats.last_7d || {};
+  const all = stats.all_time || {};
+  const daily = Array.isArray(stats.daily) ? stats.daily : [];
+  const runs = Array.isArray(ns.recentRuns) ? ns.recentRuns : [];
+
+  const stMap = {
+    syncing: ['SYNCING', 'var(--cyan)', true],
+    checking: ['CHECKING', 'var(--cyan)', true],
+    pushing: ['PUSHING', 'var(--cyan)', true],
+    merging: ['MERGING', 'var(--green)', true],
+    offline: ['OFFLINE', 'var(--orange)', false],
+    error: ['ERROR', 'var(--red)', false],
+    idle: [waiting.length ? `IDLE · ${waiting.length} WAIT` : 'IDLE', 'var(--green)', false],
+  };
+  const [stLabel, stCol, blink] = stMap[live && phase === 'idle' ? 'syncing' : phase] || stMap.idle;
+  const pnCls = live ? ' ns-live' : phase === 'error' ? ' ns-err' : '';
+
+  let liveHtml = '';
+  if (live){
+    const w = ns.activeWorker;
+    const label = w ? 'SYNC AGENT ACTIVE' : phase === 'merging' ? 'HOURLY SQUASH MERGE' : phase === 'pushing' ? 'PUSHING TO PR' : 'DIRTY-STATE CHECK';
+    const startMs = (w && w.startedAt) || Date.now();
+    const elSec = Math.max(0, Math.round((Date.now() - startMs) / 1000));
+    const targetLine = w && w.targetTitle
+      ? `${w.targetTitle}${w.total > 1 ? ` (${w.index}/${w.total})` : ''}`
+      : (ns.message || 'Running background notes sync…');
+    const detailParts = [];
+    if (w && w.reason) detailParts.push(w.reason);
+    if (w && w.model) detailParts.push(w.model);
+    liveHtml = `<div class="ns-livebar">
+      <div class="nl1"><i class="ns-lamp blink" style="--c:var(--cyan)"></i><span>${esc(label)}</span><span class="el" data-tick="ns:elapsed">${elSec}s</span></div>
+      <div class="nl2">${esc(targetLine)}</div>
+      ${detailParts.length ? `<div class="nl3">${esc(detailParts.join(' · '))}</div>` : ''}
+    </div>`;
+  }
+
+  const lastSyncMs = ns.lastSyncAt ? Date.parse(ns.lastSyncAt) : 0;
+  const lastCheckMs = ns.lastCheckAt ? Date.parse(ns.lastCheckAt) : 0;
+  const lastMergeMs = ns.lastMergeAt ? Date.parse(ns.lastMergeAt) : 0;
+  const lastSyncTxt = lastSyncMs ? ago(lastSyncMs) + ' ago' : '—';
+  const lastTip = [
+    ns.lastSyncAt ? `Last sync: ${new Date(lastSyncMs).toLocaleString()}` : 'Last sync: none',
+    ns.lastCheckAt ? `Last check: ${new Date(lastCheckMs).toLocaleString()}` : null,
+    ns.lastMergeAt ? `Last hourly merge: ${new Date(lastMergeMs).toLocaleString()}` : null,
+    `Tracked notes: ${ns.trackedNotesCount || 0} · Branch: ${ns.syncBranch || 'sync/auto'}`,
+  ].filter(Boolean).join('\n');
+
+  const todayTip = `Today: ${fmtTok(today.total_tokens)} tok across ${today.runs || 0} agy run(s)\nIn: ${fmtTok(today.input_tokens)} · Cache: ${fmtTok(today.cache_read_tokens)} · Out: ${fmtTok(today.output_tokens)} · Think: ${fmtTok(today.thinking_tokens)}\nNotes: ${today.notes || 0} · Skips: ${today.skips || 0} · No-op: ${today.no_change || 0}`;
+  const weekTip = `Last 7d: ${fmtTok(week.total_tokens)} tok (${week.runs || 0} runs)\nAll-time: ${fmtTok(all.total_tokens)} tok (${all.runs || 0} runs)\nAll-time in: ${fmtTok(all.input_tokens)} · out: ${fmtTok(all.output_tokens)}`;
+  const savedTip = `Dirty-state pre-check skipped ${today.gated_skips || 0} tiny update(s) today (${all.gated_skips || 0} all-time) with 0 tokens spent.`;
+
+  let sparkHtml = '';
+  if (daily.length){
+    const maxTok = Math.max(1, ...daily.map(d => Number(d.total_tokens || 0)));
+    const bars = daily.map((d, idx) => {
+      const tok = Number(d.total_tokens || 0);
+      const pct = tok > 0 ? Math.max(14, Math.round((tok / maxTok) * 100)) : 10;
+      const isToday = idx === daily.length - 1;
+      const cls = tok > 0 ? (isToday ? 'today' : 'on') : '';
+      const tip = `${d.date}\n${fmtTok(tok)} tok · ${d.runs || 0} run(s) · ${d.gated_skips || 0} gated\nNotes: ${d.notes || 0} · Skips: ${d.skips || 0} · No-op: ${d.no_change || 0}`;
+      return `<i class="${cls}" style="height:${pct}%" data-tip="${esc(tip)}"></i>`;
+    }).join('');
+    sparkHtml = `<div class="ns-spark-wrap">
+      <div class="ns-spark-hd"><span>14d token spend</span><span><b>${fmtTok(all.total_tokens)}</b> all-time</span></div>
+      <div class="ns-spark">${bars}</div>
+    </div>`;
+  }
+
+  let waitHtml = '';
+  if (!live && waiting.length){
+    const w0 = waiting[0];
+    const wTip = waiting.map(w => `${w.title}: ${w.reason}`).join('\n');
+    waitHtml = `<div class="ns-wait" data-tip="${esc(wTip)}"><b>WAITING</b>${esc(w0.title)}${waiting.length > 1 ? ` +${waiting.length - 1}` : ''} · ${esc(w0.reason)}</div>`;
+  }
+
+  const decCol = { NOTE:'var(--green)', NO_CHANGE:'var(--cyan)', SKIP:'var(--dim2)', ERROR:'var(--red)' };
+  let histHtml = '';
+  if (nsHistOpen && runs.length){
+    histHtml = `<div class="ns-hist">${runs.slice(0, 8).map(r => {
+      const c = decCol[r.decision] || 'var(--dim)';
+      const rMs = r.ts ? Date.parse(r.ts) : 0;
+      const rTip = `${r.title}\nDecision: ${r.decision} · ${r.duration_seconds}s · ${r.model}\nTokens: ${fmtTok(r.total_tokens)} (in ${fmtTok(r.input_tokens)}, cache ${fmtTok(r.cache_read_tokens)}, out ${fmtTok(r.output_tokens)})${r.dirty_reason ? '\nTrigger: ' + r.dirty_reason : ''}`;
+      return `<div class="ns-hrow" style="--c:${c}" data-tip="${esc(rTip)}"><span class="dec">${esc(r.decision === 'NO_CHANGE' ? 'NO-OP' : r.decision)}</span><span class="ttl">${esc(r.title)}</span><span class="tok">${fmtTok(r.total_tokens)} · ${rMs ? ago(rMs) : ''}</span></div>`;
+    }).join('')}</div>`;
+  }
+
+  const prHtml = ns.openPr && ns.openPr.url
+    ? `<a class="ns-pr" href="${esc(ns.openPr.url)}" target="_blank" rel="noopener" data-tip="Open rolling sync PR on GitHub">PR #${esc(ns.openPr.number || '')}</a>`
+    : '';
+  const histBtn = runs.length
+    ? `<button class="mcp-hbtn" data-ns="hist" data-tip="Toggle recent sync runs & token breakdown">${nsHistOpen ? 'HIST ▴' : 'HIST ▾'}</button>`
+    : '';
+  const runBtn = `<button class="mcp-hbtn${live ? '' : ' add'}" data-ns="run" ${live ? 'disabled' : ''} data-tip="${live ? 'Sync is already running' : 'Run dirty-state check & sync now\nShift+click to force (bypass dirty threshold)'}">${live ? 'LIVE' : 'SYNC'}</button>`;
+
+  return `<div class="pn${pnCls}">
+    <div class="ph">Notes Sync <span class="jp">記録</span><span class="meta"><span class="ns-st" style="--c:${stCol}"><i class="ns-lamp${blink ? ' blink' : ''}"></i>${esc(stLabel)}</span>${histBtn}${runBtn}</span></div>
+    <div class="pb" style="padding-top:6px;padding-bottom:7px">
+      ${liveHtml}
+      <div class="ns-grid">
+        <div data-tip="${esc(lastTip)}">LAST SYNC<b data-tick="ns:last">${esc(lastSyncTxt)}</b></div>
+        <div data-tip="${esc(todayTip)}">TODAY TOK<b class="${(today.total_tokens || 0) > 0 ? 'cy' : ''}">${esc(fmtTok(today.total_tokens))}</b></div>
+        <div data-tip="${esc(weekTip)}">7D TOK<b>${esc(fmtTok(week.total_tokens))}</b></div>
+        <div data-tip="${esc(savedTip)}">GATED<b class="${(all.gated_skips || 0) > 0 ? 'ok' : ''}">${esc(String(all.gated_skips || 0))}</b></div>
+      </div>
+      ${sparkHtml}
+      <div class="ns-foot">
+        <span class="ns-sum${phase === 'error' ? ' err' : ''}" data-tip="${esc(ns.lastError || ns.lastSummary || '')}">${esc(ns.lastError ? ns.lastError : (ns.lastSummary || 'Idle'))}</span>
+        ${prHtml}
+      </div>
+      ${waitHtml}
+      ${histHtml}
+    </div>
+  </div>`;
+}
+function renderNotesSync(force){
+  const sig = JSON.stringify([NOTES_SYNC, nsHistOpen]);
+  if (!force && sig === nsSig) return;
+  nsSig = sig;
+  const html = notesSyncPanelHtml();
+  const slot = $('#notesSyncSlot');
+  const fb = $('#notesSyncFallback');
+  if (slot){ slot.innerHTML = html; if (fb) fb.innerHTML = ''; }
+  else if (fb){ fb.innerHTML = html; }
+}
+async function triggerNotesSyncRun(force){
+  try {
+    const r = await fetch('/api/notes-sync/run', { method:'POST', headers:{ 'Content-Type':'application/json', 'X-CUI-Token':TOKEN }, body:JSON.stringify({ force:!!force }) });
+    const d = await r.json();
+    if (!r.ok) throw new Error(d.error || 'Could not start sync');
+    toast(d.alreadyRunning ? 'Notes sync is already running' : 'Started notes sync check');
+  } catch (err){ toast(err.message); }
 }
 
 // pull requests this session is about: its branch's PR, then ones it mentioned (gh, refreshed live)
@@ -4671,6 +4882,14 @@ function tick(){
     else if (k.startsWith('bg:')){ const b = F.backgroundTasks.find(x => x.id === k.slice(3)); if (b && b.status === 'running'){ const v = b.seconds + e; n.textContent = n.closest('.tool') ? msf(v) : hms(v); } }
     else if (k.startsWith('ag:')){ const a = F.subagents.find(x => x.id === k.slice(3)); if (a) n.textContent = Math.floor(a.seconds + e) + 's'; }
     else if (k.startsWith('pg:')) progTick(n, k.slice(3), e);
+    else if (k === 'ns:elapsed' && NOTES_SYNC && NOTES_SYNC.running){
+      const stMs = (NOTES_SYNC.activeWorker && NOTES_SYNC.activeWorker.startedAt) || Date.now();
+      n.textContent = Math.max(0, Math.round((Date.now() - stMs) / 1000)) + 's';
+    }
+    else if (k === 'ns:last' && NOTES_SYNC && NOTES_SYNC.lastSyncAt){
+      const ms = Date.parse(NOTES_SYNC.lastSyncAt);
+      if (ms) n.textContent = ago(ms) + ' ago';
+    }
   });
   const tw = $('#topWait'); if (tw) tw.textContent = msf(waitS);
   if (Math.floor(Date.now() / 60000) !== tlMinute) renderTimeline();
@@ -4805,7 +5024,7 @@ function paneEl(id){
 }
 const allPanes = () => $$('#deck > .pane');
 const paneTitle = id => id === 'map' ? 'Map' : id === 'msg' ? 'For you' : id === 'img' ? 'Images · ' + (F.images || []).length : id === 'prog' ? 'Progress' : ((TBL.get(id) || HTM.get(id) || FIL.get(id) || {}).title || 'Pane');
-const paneGlyph = id => ({ map:'◇', msg:'◆', img:'▤', prog:'▰' })[id] || (isHPane(id) ? '⧉' : isFPane(id) ? '▤' : '▣');
+const paneGlyph = id => ({ map:'◇', msg:'◆', img:'▤', prog:'▰' })[id] || (isHPane(id) ? '⧉' : isFPane(id) ? ((fInfo.get(id) && fInfo.get(id).isImage) ? '◫' : '▤') : '▣');
 
 /* ---- table panes ---- */
 const tSort = new Map();     // table id -> [column, 1 | -1]
@@ -4889,16 +5108,164 @@ function reloadHtml(id){
   setTimeout(() => { fr.src = u.href; }, 30);
   sweep(paneEl(id));
 }
-/* ---- file panes: local markdown or source files opened from file:// or path links ---- */
+/* ---- file panes: local markdown, source, or image files opened from file:// or path links ---- */
+const fmtBytes = b => b == null ? '' : b < 1024 ? b + ' B' : b < 1048576 ? (b / 1024).toFixed(b < 10240 ? 1 : 0) + ' KB' : (b / 1048576).toFixed(1) + ' MB';
+const IMG_BGS = ['dark', 'grid', 'light'];
+const IMG_BG_LAB = { dark:'BG:DARK', grid:'BG:GRID', light:'BG:LIGHT' };
+function fileImageUrl(info, gen){
+  if (!info) return '';
+  if (info.remoteUrl) return gen ? info.remoteUrl + (info.remoteUrl.includes('?') ? '&' : '?') + '_v=' + gen : info.remoteUrl;
+  if (!info.imageKey) return '';
+  return `/api/file-image?t=${encodeURIComponent(TOKEN)}&id=${encodeURIComponent(SID || PID)}&key=${encodeURIComponent(info.imageKey)}${gen ? '&v=' + gen : ''}`;
+}
+function clickBaseDir(el){
+  const fp = el && el.closest && el.closest('.fpane');
+  if (!fp) return null;
+  const inf = fInfo.get(fp.dataset.pane);
+  if (!inf || !inf.abs) return null;
+  const k = inf.abs.lastIndexOf('/');
+  return k > 0 ? inf.abs.slice(0, k) : null;
+}
+function applyFileImgTransform(el, f){
+  if (!el || !f) return;
+  const stage = $('.fimg-stage', el), img = $('.fimg-el', el);
+  if (!stage || !img) return;
+  const isFit = f.zoom === 'fit' || !Number.isFinite(f.zoom);
+  stage.classList.toggle('zoomed', !isFit);
+  img.style.transform = isFit ? 'none' : `translate(${Math.round(f.tx || 0)}px, ${Math.round(f.ty || 0)}px) scale(${f.zoom.toFixed(4)})`;
+  const zbtn = $('[data-pa="zoomfit"]', el);
+  if (zbtn) zbtn.textContent = isFit ? 'FIT' : Math.round(f.zoom * 100) + '%';
+  const zhint = $('.fimg-zhint', el);
+  if (zhint) zhint.textContent = isFit ? 'FIT · SCROLL TO ZOOM' : Math.round(f.zoom * 100) + '% · DRAG TO PAN';
+}
+function zoomFileImg(id, factor, opts = {}){
+  const f = FIL.get(id), el = paneEl(id);
+  if (!f || !el) return;
+  const img = $('.fimg-el', el);
+  if (opts.toggle){
+    if (f.zoom === 'fit'){
+      const fitScale = img && img.naturalWidth ? (img.getBoundingClientRect().width / img.naturalWidth) : 1;
+      f.zoom = fitScale >= 0.95 && opts.dbl ? 2 : 1;
+      f.tx = 0; f.ty = 0;
+    } else {
+      f.zoom = 'fit'; f.tx = 0; f.ty = 0;
+    }
+    applyFileImgTransform(el, f);
+    return;
+  }
+  let cur = typeof f.zoom === 'number' ? f.zoom : null;
+  if (cur == null){
+    cur = img && img.naturalWidth ? (img.getBoundingClientRect().width / img.naturalWidth) : 1;
+    f.tx = 0; f.ty = 0;
+  }
+  const next = Math.max(0.15, Math.min(12, cur * factor));
+  f.zoom = next;
+  applyFileImgTransform(el, f);
+}
+async function copyFileImg(id){
+  const el = paneEl(id), inf = fInfo.get(id), img = el && $('.fimg-el', el);
+  if (img && img.complete && img.naturalWidth && window.ClipboardItem && navigator.clipboard && navigator.clipboard.write){
+    try {
+      const c = document.createElement('canvas');
+      c.width = img.naturalWidth; c.height = img.naturalHeight;
+      c.getContext('2d').drawImage(img, 0, 0);
+      const blob = await new Promise(res => c.toBlob(res, 'image/png'));
+      if (blob){
+        await navigator.clipboard.write([new ClipboardItem({ 'image/png': blob })]);
+        toast('Copied image · ' + ((inf && inf.name) || 'image'));
+        return;
+      }
+    } catch {}
+  }
+  if (inf) copyText(inf.abs || inf.path || inf.remoteUrl || '', 'path');
+}
+function bindFileImgStage(el, id){
+  const stage = $('.fimg-stage', el), img = $('.fimg-el', el);
+  if (!stage || !img) return;
+  img.addEventListener('load', () => {
+    stage.classList.remove('err');
+    const inf = fInfo.get(id);
+    if (inf && img.naturalWidth && img.naturalHeight){
+      inf.w = img.naturalWidth; inf.h = img.naturalHeight;
+      const d = $('.fimg-dim', el);
+      if (d) d.textContent = ` · ${inf.w}×${inf.h}`;
+    }
+    const f = FIL.get(id);
+    if (f) applyFileImgTransform(el, f);
+  });
+  img.addEventListener('error', () => {
+    const inf = fInfo.get(id);
+    if (inf && inf.imageKey && !inf._retried){
+      inf._retried = true;
+      resolveFile(id, true);
+      return;
+    }
+    stage.classList.add('err');
+  });
+  stage.addEventListener('dblclick', e => {
+    if (el.classList.contains('side')) return;
+    e.preventDefault(); e.stopPropagation();
+    zoomFileImg(id, 1, { toggle:true, dbl:true });
+  });
+  stage.addEventListener('wheel', e => {
+    if (el.classList.contains('side')) return;
+    e.preventDefault();
+    const step = e.deltaY < 0 ? 1.16 : 1 / 1.16;
+    zoomFileImg(id, step);
+  }, { passive:false });
+  stage.addEventListener('pointerdown', e => {
+    if (e.button !== 0 || el.classList.contains('side')) return;
+    const f = FIL.get(id);
+    if (!f || f.zoom === 'fit') return;
+    e.preventDefault();
+    const sx = e.clientX, sy = e.clientY, tx0 = f.tx || 0, ty0 = f.ty || 0;
+    stage.classList.add('dragging');
+    try { stage.setPointerCapture(e.pointerId); } catch {}
+    const onMove = ev => {
+      f.tx = tx0 + (ev.clientX - sx);
+      f.ty = ty0 + (ev.clientY - sy);
+      applyFileImgTransform(el, f);
+    };
+    const onUp = () => {
+      stage.classList.remove('dragging');
+      stage.removeEventListener('pointermove', onMove);
+      stage.removeEventListener('pointerup', onUp);
+      stage.removeEventListener('pointercancel', onUp);
+    };
+    stage.addEventListener('pointermove', onMove);
+    stage.addEventListener('pointerup', onUp);
+    stage.addEventListener('pointercancel', onUp);
+  });
+}
 async function resolveFile(id, force){
   const f = FIL.get(id); if (!f || (!force && fInfo.has(id))) return;
+  const prev = fInfo.get(id);
+  if (prev && prev.remoteUrl){
+    const el = paneEl(id); delete el.dataset.sig; renderFile(id);
+    if (paneOrder.includes(id)) sweep(el);
+    return;
+  }
   fInfo.set(id, { loading:true });
   try {
-    const res = await act('file', { target:f.target });
-    if (f.viewMode == null) f.viewMode = res.isMarkdown ? 'md' : 'raw';
+    const res = await act('file', { target:f.target, baseDir:f.baseDir || undefined });
+    if (f.viewMode == null) f.viewMode = res.isImage ? 'img' : res.isMarkdown ? 'md' : 'raw';
+    if (res.isImage){
+      if (!f.bg) f.bg = 'dark';
+      if (f.zoom == null) f.zoom = 'fit';
+      if (f.tx == null) f.tx = 0;
+      if (f.ty == null) f.ty = 0;
+    }
     if (res.name && (!f.title || f.title.includes('/'))) f.title = res.name;
     fInfo.set(id, res);
-  } catch (e){ fInfo.set(id, { err:e.message }); }
+  } catch (e){
+    if (f.fallbackImgKey && (F.images || []).some(im => im.key === f.fallbackImgKey)){
+      dOpen.delete(id); FIL.delete(id); fInfo.delete(id);
+      imgSel = f.fallbackImgKey;
+      reopenPane('img');
+      return;
+    }
+    fInfo.set(id, { err:e.message });
+  }
   const el = paneEl(id); delete el.dataset.sig; renderFile(id);
   if (paneOrder.includes(id)) sweep(el);
 }
@@ -4915,16 +5282,34 @@ function renderFile(id){
   const f = FIL.get(id), el = paneEl(id); if (!f) return;
   const info = fInfo.get(id);
   if (!info) resolveFile(id);
-  const mode = f.viewMode || (info && info.isMarkdown ? 'md' : 'raw');
-  const sig = JSON.stringify([f.title, f.gen, f.lineStart, f.lineEnd, mode, info && (info.loading ? 'L' : info.err || (info.abs + ':' + info.lineCount))]);
+  const isImg = !!(info && info.isImage);
+  const mode = f.viewMode || (isImg ? 'img' : (info && info.isMarkdown ? 'md' : 'raw'));
+  const showImg = isImg && mode !== 'raw';
+  const sig = JSON.stringify([f.title, f.gen, f.lineStart, f.lineEnd, mode, info && (info.loading ? 'L' : info.err || (isImg ? (info.imageKey || info.remoteUrl) + ':' + (info.mtimeMs || 0) : (info.abs + ':' + info.lineCount)))]);
   if (el.dataset.sig === sig){
-    if (el.dataset.sgen !== String(f.scrollGen)){ el.dataset.sgen = String(f.scrollGen); scrollFileHighlight(el); }
+    if (!showImg && el.dataset.sgen !== String(f.scrollGen)){ el.dataset.sgen = String(f.scrollGen); scrollFileHighlight(el); }
     return;
   }
   el.dataset.sig = sig;
   el.dataset.sgen = String(f.scrollGen);
+  el.classList.toggle('fimg-pane', showImg);
+  if (showImg){
+    const imgUrl = fileImageUrl(info, f.gen);
+    const bg = f.bg || 'dark';
+    const fmt = (info.ext || '').replace(/^\./, '').toUpperCase() || 'IMAGE';
+    const dim = info.w && info.h ? ` · ${info.w}×${info.h}` : '';
+    const sz = info.size != null ? ` · ${fmtBytes(info.size)}` : '';
+    const isFit = f.zoom === 'fit' || !Number.isFinite(f.zoom);
+    el.innerHTML = `<div class="ph"><span class="tg">◫</span><span class="tt">${esc(f.title || info.name || 'Image')}</span><span class="jp">画像</span><span class="meta"><button class="pbtn" data-pa="zoomout" data-tip="Zoom out">−</button><button class="pbtn" data-pa="zoomfit" data-tip="Toggle fit / 100%">${isFit ? 'FIT' : Math.round(f.zoom * 100) + '%'}</button><button class="pbtn" data-pa="zoomin" data-tip="Zoom in">+</button><button class="pbtn" data-pa="imgbg" data-tip="Cycle background (dark / transparency grid / light)">${IMG_BG_LAB[bg] || 'BG'}</button>${info.isSvg && info.content != null ? `<button class="pbtn" data-pa="toggleimg" data-tip="View raw SVG source">SOURCE</button>` : ''}<button class="pbtn" data-pa="reload" data-tip="Reload from disk">↻</button><button class="pbtn" data-pa="copy" data-tip="Copy image to clipboard">⧉ COPY</button>${imgUrl ? `<a class="pbtn" data-pa="tab" href="${esc(absUrl(imgUrl))}" target="_blank" rel="noopener" data-tip="Open full image in a new tab">↗ TAB</a>` : ''}<button class="pbtn" data-pa="min" data-tip="Minimize to the tray">–</button><button class="pbtn" data-pa="close" data-tip="Close">✕</button></span></div>
+      <div class="fbody fimg"><div class="fimg-stage" data-bg="${esc(bg)}"><img class="fimg-el" src="${esc(imgUrl)}" alt="${esc(info.name || f.title || 'Image')}" draggable="false"${info.remoteUrl ? ' referrerpolicy="no-referrer"' : ''}><div class="fimg-err">Could not load image · ${esc(info.name || f.target)}</div></div></div>
+      <div class="tfoot"><span>${esc(fmt)}<span class="fimg-dim">${esc(dim)}</span>${esc(sz)} · <button class="hpath" data-pa="copypath" data-tip="Copy path">${esc(info.path || f.target)}</button></span><span class="fimg-zhint">${isFit ? 'FIT · SCROLL TO ZOOM' : Math.round(f.zoom * 100) + '% · DRAG TO PAN'}</span></div>`;
+    bindFileImgStage(el, id);
+    applyFileImgTransform(el, f);
+    return;
+  }
   const lnBadge = f.lineStart != null ? (f.lineEnd && f.lineEnd !== f.lineStart ? `L${f.lineStart}–${f.lineEnd}` : `L${f.lineStart}`) : '';
   const isMd = !!(info && info.isMarkdown);
+  const isSvg = !!(info && info.isSvg);
   let bodyHtml = '';
   if (!info || info.loading){
     bodyHtml = `<div class="hmsg">Loading ${esc(f.title || f.target)}…</div>`;
@@ -4941,9 +5326,9 @@ function renderFile(id){
     }).join('');
     bodyHtml = `<div class="fbody code"><div class="fcode">${rows}</div>${info.truncated ? '<div class="ftrunc">File truncated at 512 KB preview limit.</div>' : ''}</div>`;
   }
-  el.innerHTML = `<div class="ph"><span class="tg">▤</span><span class="tt">${esc(f.title || (info && info.name) || 'File')}</span><span class="jp">文書</span>${lnBadge ? `<button class="flbadge" data-pa="jumphl" data-tip="Scroll to ${esc(lnBadge)}">${esc(lnBadge)}</button>` : ''}<span class="meta">${isMd ? `<button class="pbtn" data-pa="togglemd" data-tip="Switch between rendered Markdown and line-numbered source">${mode === 'md' ? 'SOURCE' : 'MARKDOWN'}</button>` : ''}<button class="pbtn" data-pa="reload" data-tip="Reload from disk">↻</button><button class="pbtn" data-pa="copy" data-tip="Copy file contents">⧉ COPY</button><button class="pbtn" data-pa="min" data-tip="Minimize to the tray">–</button><button class="pbtn" data-pa="close" data-tip="Close">✕</button></span></div>
+  el.innerHTML = `<div class="ph"><span class="tg">▤</span><span class="tt">${esc(f.title || (info && info.name) || 'File')}</span><span class="jp">文書</span>${lnBadge ? `<button class="flbadge" data-pa="jumphl" data-tip="Scroll to ${esc(lnBadge)}">${esc(lnBadge)}</button>` : ''}<span class="meta">${isMd ? `<button class="pbtn" data-pa="togglemd" data-tip="Switch between rendered Markdown and line-numbered source">${mode === 'md' ? 'SOURCE' : 'MARKDOWN'}</button>` : ''}${isSvg ? `<button class="pbtn" data-pa="toggleimg" data-tip="View rendered SVG image">IMAGE</button>` : ''}<button class="pbtn" data-pa="reload" data-tip="Reload from disk">↻</button><button class="pbtn" data-pa="copy" data-tip="Copy file contents">⧉ COPY</button><button class="pbtn" data-pa="min" data-tip="Minimize to the tray">–</button><button class="pbtn" data-pa="close" data-tip="Close">✕</button></span></div>
     ${bodyHtml}
-    <div class="tfoot"><span>${isMd ? (mode === 'md' ? 'MARKDOWN' : 'MARKDOWN · SOURCE') : 'FILE'}${info && info.lineCount != null ? ' · ' + info.lineCount + ' LINES' : ''} · <button class="hpath" data-pa="copypath" data-tip="Copy path">${esc((info && info.path) || f.target)}</button></span><span>${lnBadge ? esc(lnBadge) : esc(f.ts)}</span></div>`;
+    <div class="tfoot"><span>${isMd ? (mode === 'md' ? 'MARKDOWN' : 'MARKDOWN · SOURCE') : isSvg ? 'SVG · SOURCE' : 'FILE'}${info && info.lineCount != null ? ' · ' + info.lineCount + ' LINES' : ''} · <button class="hpath" data-pa="copypath" data-tip="Copy path">${esc((info && info.path) || f.target)}</button></span><span>${lnBadge ? esc(lnBadge) : esc(f.ts)}</span></div>`;
   if (info && !info.loading && !info.err && f.lineStart != null) scrollFileHighlight(el);
 }
 // local servers: is anything answering? checked every 15 s while the page is open
@@ -5345,16 +5730,20 @@ function openHtmlLink(target, title){
   if (!HTM.has(id)) HTM.set(id, { id, title:title || target, target, ts:hms0(), at:Date.now(), seq:++dSeq, gen:0 });
   restorePane(id);
 }
-// a local file:// or path link (with optional #L285-L371 line range): open in a file pane, render Markdown if .md, scroll & highlight
-function openFileLink(target, title){
+// a local file:// or path link (with optional #L285-L371 line range): open in a file pane, render Markdown if .md or image viewer if image, scroll & highlight
+function openFileLink(target, title, baseDir, fallbackImgKey){
   const ref = parseFileRef(target);
-  const id = 'f:' + ref.clean;
+  const isRel = ref.clean && !ref.clean.startsWith('/') && !ref.clean.startsWith('~');
+  const id = 'f:' + (isRel && baseDir ? baseDir + '/' + ref.clean : ref.clean);
   const cur = FIL.get(id);
-  const cleanTitle = (title || ref.clean.split('/').pop() || 'File').replace(/\s*[:#]L?\d+(?:-L?\d+)?$/i, '');
+  let cleanTitle = (title || ref.clean.split('/').pop() || 'File').replace(/\s*[:#]L?\d+(?:-L?\d+)?$/i, '');
+  try { cleanTitle = decodeURIComponent(cleanTitle); } catch {}
   if (!cur){
-    FIL.set(id, { id, title:cleanTitle, target, lineStart:ref.lineStart, lineEnd:ref.lineEnd, viewMode:null, ts:hms0(), seq:++dSeq, gen:0, scrollGen:1 });
+    FIL.set(id, { id, title:cleanTitle, target, baseDir:baseDir || null, fallbackImgKey:fallbackImgKey || null, lineStart:ref.lineStart, lineEnd:ref.lineEnd, viewMode:null, bg:'dark', zoom:'fit', tx:0, ty:0, ts:hms0(), seq:++dSeq, gen:0, scrollGen:1 });
   } else {
     cur.target = target;
+    if (baseDir) cur.baseDir = baseDir;
+    if (fallbackImgKey) cur.fallbackImgKey = fallbackImgKey;
     cur.lineStart = ref.lineStart;
     cur.lineEnd = ref.lineEnd;
     cur.scrollGen = (cur.scrollGen || 0) + 1;
@@ -5362,13 +5751,39 @@ function openFileLink(target, title){
   }
   restorePane(id);
 }
+function openImgChip(mi){
+  const src = mi.dataset.imgsrc || '';
+  const name = mi.dataset.imgname || '';
+  const title = mi.dataset.title || name || 'Image';
+  if (/^https?:\/\//i.test(src)){
+    const id = 'f:' + src;
+    const extM = src.replace(/[?#].*$/, '').match(/\.[a-z0-9]{1,8}$/i);
+    if (!FIL.has(id)) FIL.set(id, { id, title, target:src, baseDir:null, lineStart:null, lineEnd:null, viewMode:'img', bg:'dark', zoom:'fit', tx:0, ty:0, ts:hms0(), seq:++dSeq, gen:0, scrollGen:1 });
+    fInfo.set(id, { isImage:true, remoteUrl:src, name:name || title, path:src, ext:extM ? extM[0].toLowerCase() : '.img', isMarkdown:false });
+    restorePane(id);
+    return;
+  }
+  if (src){
+    const baseDir = clickBaseDir(mi);
+    const fallbackIm = (F.images || []).slice().reverse().find(x => x.name === name);
+    openFileLink(src, title, baseDir, fallbackIm ? fallbackIm.key : null);
+    return;
+  }
+  const im = (F.images || []).slice().reverse().find(x => x.name === name);
+  if (im){ imgSel = im.key; reopenPane('img'); }
+  else toast('That image isn\'t in this session\'s images');
+}
 const hms0 = () => new Date().toTimeString().slice(0, 8);
 function paneAction(a, id){
   if (a === 'reply') $('#inp').focus();
   else if (a === 'min') minimizePane(id);
   else if (a === 'close') closePane(id);
   else if (a === 'copy'){
-    if (isFPane(id)){ const inf = fInfo.get(id); if (inf && inf.content != null) copyText(inf.content, inf.name || 'file'); }
+    if (isFPane(id)){
+      const f = FIL.get(id), inf = fInfo.get(id);
+      if (inf && inf.isImage && (!f || f.viewMode !== 'raw')) copyFileImg(id);
+      else if (inf && inf.content != null) copyText(inf.content, inf.name || 'file');
+    }
     else { const t = TBL.get(id); if (t) copyText(tableMarkdown(t), 'table as Markdown'); }
   }
   else if (a === 'reload'){
@@ -5383,10 +5798,29 @@ function paneAction(a, id){
       renderFile(id);
     }
   }
+  else if (a === 'toggleimg'){
+    const f = FIL.get(id), inf = fInfo.get(id);
+    if (f && inf && inf.isSvg && inf.content != null){
+      f.viewMode = (f.viewMode || 'img') === 'img' ? 'raw' : 'img';
+      renderFile(id);
+    }
+  }
+  else if (a === 'zoomin'){ zoomFileImg(id, 1.25); }
+  else if (a === 'zoomout'){ zoomFileImg(id, 1 / 1.25); }
+  else if (a === 'zoomfit'){ zoomFileImg(id, 1, { toggle:true }); }
+  else if (a === 'imgbg'){
+    const f = FIL.get(id), el = paneEl(id);
+    if (f && el){
+      const cur = IMG_BGS.indexOf(f.bg || 'dark');
+      f.bg = IMG_BGS[(cur + 1) % IMG_BGS.length];
+      const st = $('.fimg-stage', el); if (st) st.dataset.bg = f.bg;
+      const btn = $('[data-pa="imgbg"]', el); if (btn) btn.textContent = IMG_BG_LAB[f.bg] || 'BG';
+    }
+  }
   else if (a === 'jumphl'){ scrollFileHighlight(paneEl(id)); }
   else if (a === 'copylink'){ const inf = hInfo.get(id); if (inf && inf.url) copyText(absUrl(inf.url), 'link'); }
   else if (a === 'copypath'){
-    if (isFPane(id)){ const inf = fInfo.get(id); if (inf) copyText(inf.abs || inf.path, 'path'); }
+    if (isFPane(id)){ const inf = fInfo.get(id); if (inf) copyText(inf.abs || inf.path || inf.remoteUrl || '', 'path'); }
     else { const inf = hInfo.get(id); if (inf) copyText(inf.path || inf.url, inf.path ? 'path' : 'link'); }
   }
 }
@@ -5413,13 +5847,13 @@ function initPanes(){
     const ho = e.target.closest('[data-hopen]');
     if (ho){ e.stopPropagation(); e.preventDefault(); openHtmlLink(ho.dataset.hopen, ho.dataset.title); return; }
     const fo = e.target.closest('[data-fopen]');
-    if (fo){ e.stopPropagation(); e.preventDefault(); openFileLink(fo.dataset.fopen, fo.dataset.title); return; }
+    if (fo){ e.stopPropagation(); e.preventDefault(); openFileLink(fo.dataset.fopen, fo.dataset.title, clickBaseDir(fo)); return; }
     const so = e.target.closest('[data-sort]');
     if (so){ const pn = so.closest('.pane'); if (pn) sortTable(pn.dataset.pane, +so.dataset.sort); return; }
     const th = e.target.closest('[data-img]');
     if (th){ imgSel = th.dataset.img; updatePanes(); return; }
-    const mi = e.target.closest('[data-imgname]');
-    if (mi){ const im = (F.images || []).slice().reverse().find(x => x.name === mi.dataset.imgname); if (im){ imgSel = im.key; reopenPane('img'); } else toast('That image isn\'t in this session\'s images: Claude only wrote the file'); }
+    const mi = e.target.closest('[data-imgsrc], [data-imgname]');
+    if (mi){ e.stopPropagation(); e.preventDefault(); openImgChip(mi); return; }
   }, true);
   // hovering a ▣ chip lights up the pane (or tray chip) it belongs to
   for (const host of [$('#deck'), $('#feed')]){
@@ -5454,6 +5888,7 @@ function connect(){
     renderSessions();
   });
   es.addEventListener('state', e => { document.body.classList.remove('offline'); apply(JSON.parse(e.data)); });
+  es.addEventListener('notes_sync', e => { NOTES_SYNC = JSON.parse(e.data); renderNotesSync(); });
   es.addEventListener('pad_state', e => { PAD_STATE = JSON.parse(e.data); renderPadPanel(); });
   es.addEventListener('pad', e => { runPadAction(JSON.parse(e.data)); });
   es.addEventListener('gone', () => { toast('That session ended'); SID = ''; PID = 0; connect(); });
@@ -5485,6 +5920,7 @@ function selectSession(id){
   layoutPanes(false);
   connect();
 }
+
 /* =================== MACROPAD (Creator Micro) =================== */
 let PAD_STATE = null;
 let commsFocusIdx = -1;
@@ -5612,9 +6048,11 @@ function padCommsActivate(){
       const fc = row.querySelector('[data-fig]');
       const fo = row.querySelector('[data-fopen]');
       const ho = row.querySelector('[data-hopen]');
+      const mi = row.querySelector('[data-imgsrc], [data-imgname]');
       if (dp) restorePane(dp.dataset.dpane);
       else if (fc) showFig(fc.dataset.fig, { user:true });
       else if (fo) openFileLink(fo.dataset.fopen, fo.dataset.title);
+      else if (mi) openImgChip(mi);
       else if (ho) openHtmlLink(ho.dataset.hopen, ho.dataset.title);
     }
   }
@@ -5657,6 +6095,10 @@ function padScrollPane(slot, delta){
       imgSel = imgs[next].key;
       updatePanes();
     }
+    return;
+  }
+  if (pane.classList.contains('fimg-pane')){
+    zoomFileImg(id, dir > 0 ? 1.2 : 1 / 1.2);
     return;
   }
   const box = pane.querySelector('.mbody, .fbody, .tbody, .pgbody')
@@ -6103,6 +6545,15 @@ document.addEventListener('click', e => {
 }, true);
 window.addEventListener('resize', () => { if (armedEndId) drawEndTether(false); });
 
+$('#right').addEventListener('click', e => {
+  const nsBtn = e.target.closest('[data-ns]');
+  if (nsBtn){
+    const actName = nsBtn.dataset.ns;
+    if (actName === 'hist'){ nsHistOpen = !nsHistOpen; renderNotesSync(true); }
+    else if (actName === 'run'){ triggerNotesSyncRun(e.shiftKey); }
+    return;
+  }
+});
 $('#rightRest').addEventListener('click', e => {
   if (e.target.closest('[data-mcpopen]')){ openMcpModal(); return; }
   if (e.target.closest('[data-mcpslash]')){

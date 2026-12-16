@@ -9,6 +9,7 @@ import {
   HOME, alive, hms, clip, tail, trimInput, CONSOLE_CONTEXT,
   readJson, writeJsonAtomic, normalizeMcpEntry, validateMcpInput,
 } from './base.mjs';
+import { isNotesSyncProcess, reportLiveSyncWorkers } from '../notes-sync.mjs';
 
 const AGY_DIR = path.join(HOME, '.gemini', 'antigravity-cli');
 const AGY_MCP_GLOBAL = path.join(HOME, '.gemini', 'config', 'mcp_config.json');
@@ -241,7 +242,7 @@ function getBranchAsync(cwd) {
 
 function refreshSummaries(cb) {
   if (!fs.existsSync(SUMMARIES_DB)) return cb();
-  execFile('sqlite3', ['-json', SUMMARIES_DB, 'SELECT conversation_id, title, status, workspace_uris, last_modified_time FROM conversation_summaries ORDER BY last_modified_time DESC LIMIT 100;'], { timeout: 2500 }, (err, out) => {
+  execFile('sqlite3', ['-json', SUMMARIES_DB, 'SELECT conversation_id, title, preview, status, workspace_uris, last_modified_time FROM conversation_summaries ORDER BY last_modified_time DESC LIMIT 100;'], { timeout: 2500 }, (err, out) => {
     if (!err && out) {
       try {
         const rows = JSON.parse(out);
@@ -268,6 +269,7 @@ function refreshDiscovery() {
 
   if (!lockFiles.length) {
     cachedLive = [];
+    reportLiveSyncWorkers([]);
     refreshBusy = false;
     return;
   }
@@ -291,20 +293,38 @@ function refreshDiscovery() {
     const pids = [...byPid.keys()].filter(alive);
     if (!pids.length) {
       cachedLive = [];
+      reportLiveSyncWorkers([]);
       refreshBusy = false;
       return;
     }
 
-    // 2) Resolve cwd, start time, and conversation_summaries in parallel
+    // 2) Resolve cwd, start time + ppid + command, and conversation_summaries in parallel
     let pending = 3;
     const cwds = new Map();
     const starts = new Map();
+    const ppids = new Map();
+    const cmds = new Map();
     const done = () => {
       if (--pending > 0) return;
       const regs = [];
+      const syncWorkers = [];
       for (const pid of pids) {
         const item = byPid.get(pid);
         const sum = cachedSummaries.get(item.sessionId);
+        if (isNotesSyncProcess({
+          pid,
+          ppid: ppids.get(pid) || 0,
+          command: cmds.get(pid) || '',
+          sessionId: item.sessionId,
+          preview: sum && sum.preview,
+        })) {
+          syncWorkers.push({
+            pid,
+            sessionId: item.sessionId,
+            startedAt: starts.get(pid) || Date.now(),
+          });
+          continue;
+        }
         let cwd = cwds.get(pid);
         if (!cwd && sum && sum.workspace_uris) {
           try {
@@ -327,6 +347,7 @@ function refreshDiscovery() {
           updatedAt,
         });
       }
+      reportLiveSyncWorkers(syncWorkers);
       cachedLive = regs;
       refreshBusy = false;
     };
@@ -342,13 +363,16 @@ function refreshDiscovery() {
       done();
     });
 
-    execFile('ps', ['-o', 'pid=,lstart=', '-p', pids.join(',')], { timeout: 2500 }, (e3, o3) => {
+    execFile('ps', ['-ww', '-o', 'pid=,ppid=,lstart=,command=', '-p', pids.join(',')], { timeout: 2500 }, (e3, o3) => {
       if (o3) {
         for (const line of o3.split('\n')) {
-          const m = line.trim().match(/^(\d+)\s+(.+)$/);
+          const m = line.trim().match(/^(\d+)\s+(\d+)\s+(\S+\s+\S+\s+\S+\s+\d{2}:\d{2}:\d{2}\s+\d{4})\s+([\s\S]*)$/);
           if (m) {
-            const ms = Date.parse(m[2]);
-            if (!Number.isNaN(ms)) starts.set(+m[1], ms);
+            const pid = +m[1];
+            ppids.set(pid, +m[2]);
+            const ms = Date.parse(m[3]);
+            if (!Number.isNaN(ms)) starts.set(pid, ms);
+            cmds.set(pid, m[4] || '');
           }
         }
       }

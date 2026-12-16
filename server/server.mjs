@@ -16,6 +16,9 @@ import { detectEngineFromRequest, listPublicEngines } from './engines/index.mjs'
 import { fleetView, fleetReply } from './fleet.mjs';
 import { fleetBrain } from './brain.mjs';
 import {
+  notesSyncView, onNotesSyncChange, isNotesSyncSessionId, isNotesSyncPayload, triggerNotesSync,
+} from './notes-sync.mjs';
+import {
   initPad, padState, switchPadConfig, dispatchPadAction, onPadEvent, onPadState, updatePadSessions,
 } from './pad.mjs';
 
@@ -105,6 +108,9 @@ function stream(req, res, url) {
   const sendList = () => out('list', hub.list());
   sendList();
   hub.on('list', sendList);
+  const sendNotesSync = v => out('notes_sync', v || notesSyncView());
+  sendNotesSync(notesSyncView());
+  const offNotesSync = onNotesSyncChange(sendNotesSync);
   const sendPadState = v => out('pad_state', v || padState());
   sendPadState(padState());
   const offPadState = onPadState(sendPadState);
@@ -131,7 +137,7 @@ function stream(req, res, url) {
   if (initial) { hub.on('view:' + subKey, sendState); initial.poll(); sendState(); updatePadSessions(null, initial.engine); }
   const ping = setInterval(() => res.write(': ping\n\n'), 20000);
   const tickT = initial ? setInterval(() => { const ss = hub.get(subKey); if (ss) hub.changed(ss); }, 5000) : null;
-  req.on('close', () => { clearInterval(ping); clearInterval(tickT); hub.off('list', sendList); offPadState(); offPadEvent(); if (subKey) hub.off('view:' + subKey, sendState); });
+  req.on('close', () => { clearInterval(ping); clearInterval(tickT); hub.off('list', sendList); offNotesSync(); offPadState(); offPadEvent(); if (subKey) hub.off('view:' + subKey, sendState); });
 }
 
 async function handler(req, res) {
@@ -147,6 +153,7 @@ async function handler(req, res) {
       if (p === '/api/probe') { if (!tokenOk(url.searchParams.get('t'))) return send(res, 401, 'token'); return send(res, 200, { up: await hub.probe(url.searchParams.get('url')) }); }
       if (p === '/api/fleet/brain') { if (!tokenOk(url.searchParams.get('t'))) return send(res, 401, 'token'); return send(res, 200, await fleetBrain()); }
       if (p === '/api/fleet') { if (!tokenOk(url.searchParams.get('t'))) return send(res, 401, 'token'); return send(res, 200, await fleetView(url.searchParams.get('fresh') === '1')); }
+      if (p === '/api/notes-sync') { if (!tokenOk(url.searchParams.get('t'))) return send(res, 401, 'token'); return send(res, 200, notesSyncView()); }
       if (p === '/api/pad') { if (!tokenOk(url.searchParams.get('t'))) return send(res, 401, 'token'); return send(res, 200, padState()); }
       if (p === '/api/folders') { if (!tokenOk(url.searchParams.get('t'))) return send(res, 401, 'token'); return send(res, 200, hub.folders()); }
       if (p === '/api/sessions/closed') { if (!tokenOk(url.searchParams.get('t'))) return send(res, 401, 'token'); return send(res, 200, hub.closedSessions()); }
@@ -166,6 +173,28 @@ async function handler(req, res) {
         res.writeHead(200, { 'Content-Type': type, 'Cache-Control': 'private, max-age=86400', 'X-Content-Type-Options': 'nosniff' });
         return res.end(im.buf);
       }
+      if (p === '/api/file-image') {
+        if (!tokenOk(url.searchParams.get('t'))) return send(res, 401, 'token');
+        const s = hub.get(url.searchParams.get('id') || url.searchParams.get('pid'));
+        const entry = s && s.localImages && s.localImages.get(url.searchParams.get('key'));
+        if (!entry) return send(res, 404, 'gone', 'text/plain');
+        let st;
+        try { st = fs.statSync(entry.abs); } catch { return send(res, 404, 'not found', 'text/plain'); }
+        if (!st.isFile()) return send(res, 404, 'not found', 'text/plain');
+        const headers = {
+          'Content-Type': entry.mime,
+          'Content-Length': st.size,
+          'Cache-Control': 'no-store',
+          'X-Content-Type-Options': 'nosniff',
+        };
+        if (entry.mime === 'image/svg+xml') {
+          headers['Content-Security-Policy'] = "default-src 'none'; style-src 'unsafe-inline'; img-src data:; sandbox";
+        }
+        res.writeHead(200, headers);
+        const rs = fs.createReadStream(entry.abs);
+        rs.on('error', () => { if (!res.headersSent) send(res, 404, 'not found', 'text/plain'); else res.destroy(); });
+        return rs.pipe(res);
+      }
       for (const [prefix, dir] of Object.entries(STATIC)) {
         if (!p.startsWith(prefix)) continue;
         const file = path.normalize(path.join(dir, decodeURIComponent(p.slice(prefix.length))));
@@ -182,6 +211,9 @@ async function handler(req, res) {
       const body = await readBody(req);
       const eng = detectEngineFromRequest(body, req.headers);
       const sid = p === '/status' ? eng.extractStatusSessionId(body) : eng.extractHookSessionId(body);
+      if (eng.id === 'antigravity' && (isNotesSyncSessionId(sid) || isNotesSyncPayload(body))) {
+        return p === '/hook' ? send(res, 200, {}) : send(res, 200, '', 'text/plain');
+      }
       let s = hub.bySessionId(sid, req.headers['x-cui-wrapper'], eng.id);
       if (!s) { hub.scan(); s = hub.bySessionId(sid, req.headers['x-cui-wrapper'], eng.id); }
       if (!s) return eng.id === 'antigravity' && p === '/hook' ? send(res, 200, {}) : send(res, 200, '', 'text/plain');
@@ -205,6 +237,10 @@ async function handler(req, res) {
     }
     if (p === '/api/sessions/new') return send(res, 200, await hub.launch(await readBody(req)));
     if (p === '/api/fleet/reply') return send(res, 200, await fleetReply(await readBody(req)));
+    if (p === '/api/notes-sync/run') {
+      const body = await readBody(req);
+      return send(res, 200, triggerNotesSync({ force: !!(body && body.force) }));
+    }
     if (p === '/api/pad/config') {
       const body = await readBody(req);
       return send(res, 200, switchPadConfig(body && body.active));
@@ -221,7 +257,7 @@ async function handler(req, res) {
     else if (m[2] === 'key') s.key(body.key);
     else if (m[2] === 'menu') await s.menu(body.n);
     else if (m[2] === 'html') return send(res, 200, s.page(body.target));
-    else if (m[2] === 'file') return send(res, 200, s.readFile(body.target));
+    else if (m[2] === 'file') return send(res, 200, s.readFile(body.target, body.baseDir));
     else if (m[2] === 'end') return send(res, 200, await s.end());
     else if (m[2] === 'mcp') { const resMcp = s.mutateMcp(body); hub.changed(s); return send(res, 200, resMcp); }
     else if (m[2] === 'tag') {

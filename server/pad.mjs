@@ -23,7 +23,9 @@ bus.setMaxListeners(64);
 let activeName = 'v1-default';
 let activeConfig = null;
 let availableConfigs = [];
-let hwStatus = { connected: false, seized: false, via: false, needsInputMonitoring: false };
+let hwStatus = { connected: false, kbdOpen: false, seized: false, via: false, needsInputMonitoring: false };
+let recentEvents = [];
+let lastFocusResult = '';
 let child = null;
 let restartTimer = null;
 let stopped = false;
@@ -69,6 +71,8 @@ export function padState() {
     configs: availableConfigs,
     config: activeConfig,
     hardware: hwStatus,
+    lastFocusResult,
+    recentEvents: recentEvents.slice(-12),
   };
 }
 
@@ -140,7 +144,7 @@ export async function focusTerrainWindow(port = serverPort) {
     // Fast path: try the browser where Terrain was last found
     if (cachedBrowser) {
       const res = await runOsa(buildBrowserFocusScript(cachedBrowser, port));
-      if (res === 'ok') return;
+      if (res === 'ok') { lastFocusResult = `ok:${cachedBrowser}`; return; }
       cachedBrowser = '';
     }
     const runningRaw = await runOsa('tell application "System Events" to get name of every application process');
@@ -151,9 +155,11 @@ export async function focusTerrainWindow(port = serverPort) {
       const res = await runOsa(buildBrowserFocusScript(browser, port));
       if (res === 'ok') {
         cachedBrowser = browser;
+        lastFocusResult = `ok:${browser}`;
         return;
       }
     }
+    lastFocusResult = 'not_found';
   } finally {
     focusBusy = false;
   }
@@ -210,6 +216,8 @@ export function dispatchPadControl(control, extra = {}) {
     config: activeName,
     ts: Date.now(),
   });
+  recentEvents.push({ control, action: payload.action, focusWindow: !!payload.focusWindow, ts: payload.ts });
+  if (recentEvents.length > 20) recentEvents = recentEvents.slice(-20);
   if (payload.focusWindow) focusTerrainWindow(serverPort);
   bus.emit('event', payload);
   return { handled: true, payload };
@@ -222,6 +230,8 @@ export function dispatchPadAction(actionPayload) {
   }
   if (!actionPayload.action) throw new Error('Missing action or control');
   const payload = Object.assign({ ts: Date.now(), config: activeName }, actionPayload);
+  recentEvents.push({ control, action: payload.action, focusWindow: !!payload.focusWindow, ts: payload.ts });
+  if (recentEvents.length > 20) recentEvents = recentEvents.slice(-20);
   if (payload.focusWindow) focusTerrainWindow(serverPort);
   bus.emit('event', payload);
   return { handled: true, payload };
@@ -263,6 +273,7 @@ function startBridge() {
         const wasVia = hwStatus.via;
         hwStatus = {
           connected: !!msg.connected,
+          kbdOpen: !!msg.kbdOpen,
           seized: !!msg.seized,
           via: !!msg.via,
           needsInputMonitoring: !!msg.needsInputMonitoring,
@@ -287,7 +298,7 @@ function startBridge() {
 
   proc.on('exit', () => {
     if (child === proc) child = null;
-    hwStatus = { connected: false, seized: false, via: false, needsInputMonitoring: false };
+    hwStatus = { connected: false, kbdOpen: false, seized: false, via: false, needsInputMonitoring: false };
     lastLedSig = '';
     bus.emit('state', padState());
     if (!stopped) {

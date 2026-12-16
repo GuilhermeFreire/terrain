@@ -5738,21 +5738,23 @@ function runPadAction(ev){
   }
 }
 
-// Browser-focused fallback: if HID bridge isn't seizing (e.g. before Input Monitoring permission),
-// decode the pad's canonical F13 / F16-F24 (+ Shift) keycodes directly through the active config.
+// Browser-focused fallback & suppressor:
+// Uses 100% macOS-safe F-keys (F13, F16-F20 x none / Shift / Ctrl+Shift).
+// Always suppresses default browser behavior; only dispatches locally if the HID bridge
+// does not have the keyboard open (prevents double-firing when global capture is active).
 const PAD_KEY_TO_CONTROL = {
-  'F13:0':'K1',  'F16:0':'K2',  'F17:0':'K3',  'F18:0':'K4',  'F19:0':'K5',
-  'F20:0':'K6',  'F21:0':'K7',  'F22:0':'K8',  'F23:0':'K9',  'F24:0':'K10',
-  'F16:1':'K11', 'F17:1':'K12',
-  'F18:1':'D1_CCW', 'F19:1':'D1_CW', 'F20:1':'D1_CLICK',
-  'F21:1':'D2_CCW', 'F22:1':'D2_CW', 'F23:1':'D2_CLICK',
+  'F13:0:0':'K1',  'F16:0:0':'K2',  'F17:0:0':'K3',  'F18:0:0':'K4',  'F19:0:0':'K5',  'F20:0:0':'K6',
+  'F13:0:1':'K7',  'F16:0:1':'K8',  'F17:0:1':'K9',  'F18:0:1':'K10', 'F19:0:1':'K11', 'F20:0:1':'K12',
+  'F13:1:1':'D1_CCW', 'F16:1:1':'D1_CW', 'F17:1:1':'D1_CLICK',
+  'F18:1:1':'D2_CCW', 'F19:1:1':'D2_CW', 'F20:1:1':'D2_CLICK',
 };
 function handlePadKeydown(e){
-  if (e.metaKey || e.ctrlKey || e.altKey) return false;
-  const ctrl = PAD_KEY_TO_CONTROL[`${e.key}:${e.shiftKey ? 1 : 0}`];
+  if (e.metaKey || e.altKey) return false;
+  const ctrl = PAD_KEY_TO_CONTROL[`${e.key}:${e.ctrlKey ? 1 : 0}:${e.shiftKey ? 1 : 0}`];
   if (!ctrl) return false;
   e.preventDefault();
   e.stopPropagation();
+  if (PAD_STATE && PAD_STATE.hardware && PAD_STATE.hardware.kbdOpen) return true;
   const b = PAD_STATE && PAD_STATE.config && PAD_STATE.config.bindings && PAD_STATE.config.bindings[ctrl];
   if (b && b.action) runPadAction(Object.assign({ control:ctrl }, b));
   return true;
@@ -5826,7 +5828,7 @@ function padPanelHtml(){
   const configs = PAD_STATE.configs || [];
   const multi = configs.length > 1;
   const hwTip = hw.connected
-    ? (hw.seized ? 'Creator Micro connected · global capture active' : 'Creator Micro connected · browser-focused mode')
+    ? (hw.kbdOpen ? 'Creator Micro connected · global HID listener active' : hw.needsInputMonitoring ? 'Creator Micro connected · grant Input Monitoring to Terminal for global capture' : 'Creator Micro connected · browser-focused mode')
     : 'Creator Micro unplugged · waiting for USB';
   const cfgTip = multi ? `Active layout: ${PAD_STATE.active}\nClick to cycle (${configs.join(', ')})` : `Active layout: ${PAD_STATE.active}\nEdit macropad/configs/${PAD_STATE.active}.json`;
   const body = padPanelClosed ? '' : `<div class="pb">
@@ -5839,7 +5841,7 @@ function padPanelHtml(){
       ${padKeyHtml('K7', B.K7)}${padKeyHtml('K8', B.K8)}${padKeyHtml('K9', B.K9)}${padKeyHtml('K10', B.K10)}
       <div class="pad-sp"></div>${padKeyHtml('K11', B.K11)}${padKeyHtml('K12', B.K12)}<div class="pad-leds${hw.connected ? ' on' : ''}" data-tip="Hardware layer indicator LEDs"><i></i><i></i><i></i></div>
     </div>
-    <div class="pad-ft"><span><b>●</b> GLOBAL FOCUS</span><span>${hw.connected ? (hw.seized ? 'SEIZED · LIVE' : 'CONNECTED') : 'STANDBY'}</span></div>
+    <div class="pad-ft"><span><b>●</b> GLOBAL FOCUS</span><span>${hw.connected ? (hw.kbdOpen ? 'GLOBAL · LIVE' : hw.needsInputMonitoring ? 'BROWSER ONLY' : 'CONNECTED') : 'STANDBY'}</span></div>
   </div>`;
   return `<div class="pn pad-pn" id="padPanel"><div class="ph"><i class="pd-dot${hw.connected ? ' on' : ''}" data-tip="${esc(hwTip)}"></i>Macropad <span class="jp">鍵盤</span><span class="meta"><button class="pd-cfg" data-pad-cycle="1" data-tip="${esc(cfgTip)}">${esc(PAD_STATE.active || 'v1')}</button><button class="pd-tog" data-pad-tog="1" data-tip="${padPanelClosed ? 'Expand keypad map' : 'Collapse keypad map'}">${padPanelClosed ? '+' : '–'}</button></span></div>${body}</div>`;
 }

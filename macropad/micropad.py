@@ -63,32 +63,34 @@ RGBLIGHT_EFFECT = 2
 RGBLIGHT_SPEED = 3
 RGBLIGHT_COLOR = 4
 
-# Canonical 1-to-1 physical control -> QMK keycode map (flashed ONCE to Layer 0).
-# Avoids F14/F15 (macOS display brightness) and all printable keys.
-# Format: control_id -> (kind, loc, qmk_keycode, hid_usage, needs_shift)
-TERRAIN_HARDWARE_MAP: dict[str, tuple[str, tuple[int, ...], int, int, bool]] = {
-    "K1":       ("key", (0, 1), 0x0068, 0x68, False),  # F13
-    "K2":       ("key", (0, 2), 0x006B, 0x6B, False),  # F16
-    "K3":       ("key", (1, 0), 0x006C, 0x6C, False),  # F17
-    "K4":       ("key", (1, 1), 0x006D, 0x6D, False),  # F18
-    "K5":       ("key", (1, 2), 0x006E, 0x6E, False),  # F19
-    "K6":       ("key", (1, 3), 0x006F, 0x6F, False),  # F20
-    "K7":       ("key", (2, 0), 0x0070, 0x70, False),  # F21
-    "K8":       ("key", (2, 1), 0x0071, 0x71, False),  # F22
-    "K9":       ("key", (2, 2), 0x0072, 0x72, False),  # F23
-    "K10":      ("key", (2, 3), 0x0073, 0x73, False),  # F24
-    "K11":      ("key", (3, 1), 0x026B, 0x6B, True),   # Shift+F16
-    "K12":      ("key", (3, 2), 0x026C, 0x6C, True),   # Shift+F17
-    "D1_CCW":   ("enc", (0, 0), 0x026D, 0x6D, True),   # Shift+F18
-    "D1_CW":    ("enc", (0, 1), 0x026E, 0x6E, True),   # Shift+F19
-    "D1_CLICK": ("key", (0, 0), 0x026F, 0x6F, True),   # Shift+F20
-    "D2_CCW":   ("enc", (1, 0), 0x0270, 0x70, True),   # Shift+F21
-    "D2_CW":    ("enc", (1, 1), 0x0271, 0x71, True),   # Shift+F22
-    "D2_CLICK": ("key", (0, 3), 0x0272, 0x72, True),   # Shift+F23
+# Canonical 1-to-1 physical control -> QMK keycode map (flashed ONCE to all 4 layers).
+# Uses ONLY macOS-supported non-printing F-keys: F13, F16-F20 (skips F14/F15 brightness
+# and skips F21-F24 which macOS HIToolbox drops).
+# 6 F-keys x 3 modifier combinations (none, Shift, Ctrl+Shift) = 18 unique controls.
+# Format: control_id -> (kind, loc, qmk_keycode, hid_usage, needs_ctrl, needs_shift)
+TERRAIN_HARDWARE_MAP: dict[str, tuple[str, tuple[int, ...], int, int, bool, bool]] = {
+    "K1":       ("key", (0, 1), 0x0068, 0x68, False, False),  # F13
+    "K2":       ("key", (0, 2), 0x006B, 0x6B, False, False),  # F16
+    "K3":       ("key", (1, 0), 0x006C, 0x6C, False, False),  # F17
+    "K4":       ("key", (1, 1), 0x006D, 0x6D, False, False),  # F18
+    "K5":       ("key", (1, 2), 0x006E, 0x6E, False, False),  # F19
+    "K6":       ("key", (1, 3), 0x006F, 0x6F, False, False),  # F20
+    "K7":       ("key", (2, 0), 0x0268, 0x68, False, True),   # Shift+F13
+    "K8":       ("key", (2, 1), 0x026B, 0x6B, False, True),   # Shift+F16
+    "K9":       ("key", (2, 2), 0x026C, 0x6C, False, True),   # Shift+F17
+    "K10":      ("key", (2, 3), 0x026D, 0x6D, False, True),   # Shift+F18
+    "K11":      ("key", (3, 1), 0x026E, 0x6E, False, True),   # Shift+F19
+    "K12":      ("key", (3, 2), 0x026F, 0x6F, False, True),   # Shift+F20
+    "D1_CCW":   ("enc", (0, 0), 0x0368, 0x68, True,  True),   # Ctrl+Shift+F13
+    "D1_CW":    ("enc", (0, 1), 0x036B, 0x6B, True,  True),   # Ctrl+Shift+F16
+    "D1_CLICK": ("key", (0, 0), 0x036C, 0x6C, True,  True),   # Ctrl+Shift+F17
+    "D2_CCW":   ("enc", (1, 0), 0x036D, 0x6D, True,  True),   # Ctrl+Shift+F18
+    "D2_CW":    ("enc", (1, 1), 0x036E, 0x6E, True,  True),   # Ctrl+Shift+F19
+    "D2_CLICK": ("key", (0, 3), 0x036F, 0x6F, True,  True),   # Ctrl+Shift+F20
 }
 
-HID_TO_CONTROL: dict[tuple[int, bool], str] = {
-    (usage, shift): ctrl for ctrl, (_, _, _, usage, shift) in TERRAIN_HARDWARE_MAP.items()
+HID_TO_CONTROL: dict[tuple[int, bool, bool], str] = {
+    (usage, ctrl, shift): cid for cid, (_, _, _, usage, ctrl, shift) in TERRAIN_HARDWARE_MAP.items()
 }
 
 # Basic QMK keycodes for dump / manual set-key
@@ -431,7 +433,7 @@ class ViaDevice:
         """Flash canonical 1-to-1 physical control keycodes to all layers so JSON configs always work."""
         target_layers = layers if layers is not None else tuple(range(self.get_layer_count()))
         for layer in target_layers:
-            for ctrl, (kind, loc, kc, _, _) in TERRAIN_HARDWARE_MAP.items():
+            for ctrl, (kind, loc, kc, _, _, _) in TERRAIN_HARDWARE_MAP.items():
                 if kind == "key":
                     r, c = loc
                     self.set_keycode(layer, r, c, kc)
@@ -488,8 +490,9 @@ def _emit(obj: dict[str, Any]) -> None:
 class PadBridge:
     """
     Hot-plug aware macOS IOKit listener for Work Louder Creator Micro.
-    Seizes ONLY VID 0x574C / PID 0xE6E3 so events never leak to other apps,
-    emits NDJSON control events on stdout, and accepts LED commands on stdin.
+    Reads atomic 8-byte Boot Keyboard HID reports directly from VID 0x574C / PID 0xE6E3
+    (UsagePage 0x01, Usage 0x06), emits decoded control IDs as NDJSON on stdout, and
+    accepts diffuse underglow RGB LED commands on stdin via VIA Raw HID (0xFF60:0x61).
     """
 
     def __init__(self) -> None:
@@ -497,33 +500,51 @@ class PadBridge:
         self.runloop = self.cf.CFRunLoopGetCurrent()
         self.runloop_mode = ctypes.c_void_p.in_dll(self.cf, "kCFRunLoopDefaultMode")
 
+        self.io.IOHIDCheckAccess.argtypes = [ctypes.c_uint32]
+        self.io.IOHIDCheckAccess.restype = ctypes.c_uint32
+
         self._dev_cb_type = ctypes.CFUNCTYPE(None, ctypes.c_void_p, ctypes.c_int, ctypes.c_void_p, ctypes.c_void_p)
-        self._val_cb_type = ctypes.CFUNCTYPE(None, ctypes.c_void_p, ctypes.c_int, ctypes.c_void_p, ctypes.c_void_p)
+        self._rep_cb_type = ctypes.CFUNCTYPE(
+            None, ctypes.c_void_p, ctypes.c_int, ctypes.c_void_p, ctypes.c_int,
+            ctypes.c_uint32, ctypes.POINTER(ctypes.c_uint8), ctypes.c_long,
+        )
 
         self.io.IOHIDManagerRegisterDeviceMatchingCallback.argtypes = [ctypes.c_void_p, self._dev_cb_type, ctypes.c_void_p]
         self.io.IOHIDManagerRegisterDeviceRemovalCallback.argtypes = [ctypes.c_void_p, self._dev_cb_type, ctypes.c_void_p]
-        self.io.IOHIDDeviceRegisterInputValueCallback.argtypes = [ctypes.c_void_p, self._val_cb_type, ctypes.c_void_p]
+        self.io.IOHIDDeviceRegisterInputReportCallback.argtypes = [
+            ctypes.c_void_p, ctypes.POINTER(ctypes.c_uint8), ctypes.c_long, self._rep_cb_type, ctypes.c_void_p
+        ]
 
         self.mgr = None
-        self.kbd_devs: dict[int, ctypes.c_void_p] = {}
-        self.seized_devs: set[int] = set()
+        self.kbd_dev: ctypes.c_void_p | None = None
+        self.kbd_buf = (ctypes.c_uint8 * 64)()
+        self.prev_keys: set[int] = set()
         self.via_dev: ctypes.c_void_p | None = None
-        self.shift_down: dict[int, bool] = {}
-        self.needs_input_monitoring = False
+        self.seized = False
         self.running = True
         self._last_status: dict[str, Any] | None = None
 
         self._on_match_cb = self._dev_cb_type(self._on_match)
         self._on_remove_cb = self._dev_cb_type(self._on_remove)
-        self._on_value_cb = self._val_cb_type(self._on_value)
+        self._on_report_cb = self._rep_cb_type(self._on_report)
+
+    def _has_input_monitoring(self) -> bool:
+        try:
+            # kIOHIDRequestTypeListenEvent = 1; kIOHIDAccessTypeGranted = 0
+            return self.io.IOHIDCheckAccess(1) == 0
+        except Exception:
+            return True
 
     def _emit_status(self, force: bool = False) -> None:
+        has_im = self._has_input_monitoring()
+        kbd_open = self.kbd_dev is not None and has_im
         st = {
             "type": "status",
-            "connected": bool(self.kbd_devs or self.via_dev),
-            "seized": bool(self.seized_devs),
+            "connected": bool(self.kbd_dev is not None or self.via_dev is not None),
+            "kbdOpen": kbd_open,
+            "seized": bool(self.seized and kbd_open),
             "via": self.via_dev is not None,
-            "needsInputMonitoring": self.needs_input_monitoring,
+            "needsInputMonitoring": not has_im,
         }
         if force or st != self._last_status:
             self._last_status = st
@@ -536,32 +557,25 @@ class PadBridge:
             return
         up = _get_int_prop(self.io, self.cf, dev, "PrimaryUsagePage")
         u = _get_int_prop(self.io, self.cf, dev, "PrimaryUsage")
-        dev_id = int(dev)
 
         if up == RAW_USAGE_PAGE and u == RAW_USAGE:
-            rc = self.io.IOHIDDeviceOpen(dev, 0)
-            if rc == 0:
+            if self.io.IOHIDDeviceOpen(dev, 0) == 0:
                 self.via_dev = dev
             self._emit_status()
             return
 
-        if up == KBD_USAGE_PAGE and u in (KBD_USAGE, NKRO_USAGE):
-            # Try exclusive seize first (kIOHIDOptionsTypeSeizeDevice = 1) so keystrokes never leak
+        if up == KBD_USAGE_PAGE and u == KBD_USAGE:
+            # Try exclusive seize first (works if privileged); otherwise open shared (works globally with Input Monitoring)
             rc = self.io.IOHIDDeviceOpen(dev, 1)
             seized = rc == 0
             if not seized:
-                if (rc & 0xFFFFFFFF) == 0xE00002E2:
-                    self.needs_input_monitoring = True
-                # Fallback to non-seized open
                 rc = self.io.IOHIDDeviceOpen(dev, 0)
             if rc == 0:
-                self.needs_input_monitoring = False
-                self.kbd_devs[dev_id] = dev
-                if seized:
-                    self.seized_devs.add(dev_id)
-                self.shift_down[dev_id] = False
+                self.kbd_dev = dev
+                self.seized = seized
+                self.prev_keys.clear()
                 self.io.IOHIDDeviceScheduleWithRunLoop(dev, self.runloop, self.runloop_mode)
-                self.io.IOHIDDeviceRegisterInputValueCallback(dev, self._on_value_cb, ctypes.c_void_p(dev_id))
+                self.io.IOHIDDeviceRegisterInputReportCallback(dev, self.kbd_buf, 64, self._on_report_cb, None)
             self._emit_status()
 
     def _on_remove(self, _ctx, _res, _sender, dev) -> None:
@@ -569,32 +583,29 @@ class PadBridge:
         if self.via_dev and int(self.via_dev) == dev_id:
             self.via_dev = None
             self._emit_status()
-        if dev_id in self.kbd_devs:
-            self.kbd_devs.pop(dev_id, None)
-            self.seized_devs.discard(dev_id)
-            self.shift_down.pop(dev_id, None)
+        if self.kbd_dev and int(self.kbd_dev) == dev_id:
+            self.kbd_dev = None
+            self.seized = False
+            self.prev_keys.clear()
             self._emit_status()
 
-    def _on_value(self, ctx, _res, _sender, value) -> None:
-        dev_id = int(ctx) if ctx else 0
-        elem = self.io.IOHIDValueGetElement(value)
-        if not elem:
+    def _on_report(self, _ctx, _res, _sender, _rtype, _rid, report, length) -> None:
+        if length < 3:
             return
-        up = self.io.IOHIDElementGetUsagePage(elem)
-        usage = self.io.IOHIDElementGetUsage(elem)
-        val = self.io.IOHIDValueGetIntegerValue(value)
-
-        if up != 0x07:  # Keyboard/Keypad usage page
+        data = bytes(report[:length])
+        # Standard 8-byte USB Boot Keyboard report: [mod_byte, reserved, k0..k5]
+        mods = data[0]
+        keys = {k for k in data[2:min(length, 8)] if k != 0}
+        new_keys = keys - self.prev_keys
+        self.prev_keys = keys
+        if not new_keys:
             return
-        if usage in (0xE1, 0xE5):  # Left/Right Shift
-            self.shift_down[dev_id] = bool(val)
-            return
-        if val != 1:  # Only trigger on key-down / detent pulse
-            return
-
-        ctrl = HID_TO_CONTROL.get((usage, self.shift_down.get(dev_id, False)))
-        if ctrl:
-            _emit({"type": "control", "control": ctrl, "ts": int(time.time() * 1000)})
+        has_ctrl = bool(mods & 0x11)   # LCtrl (0x01) or RCtrl (0x10)
+        has_shift = bool(mods & 0x22)  # LShift (0x02) or RShift (0x20)
+        for usage in sorted(new_keys):
+            ctrl = HID_TO_CONTROL.get((usage, has_ctrl, has_shift))
+            if ctrl:
+                _emit({"type": "control", "control": ctrl, "ts": int(time.time() * 1000)})
 
     def _set_led(self, msg: dict[str, Any]) -> None:
         if not self.via_dev:
@@ -658,8 +669,8 @@ class PadBridge:
             self.cf.CFRunLoopRunInMode(self.runloop_mode, 0.05, False)
             self._poll_stdin()
 
-        for dev in list(self.kbd_devs.values()):
-            self.io.IOHIDDeviceClose(dev, 0)
+        if self.kbd_dev:
+            self.io.IOHIDDeviceClose(self.kbd_dev, 0)
         if self.via_dev:
             self.io.IOHIDDeviceClose(self.via_dev, 0)
         if self.mgr:

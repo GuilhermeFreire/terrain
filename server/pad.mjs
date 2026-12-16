@@ -1,0 +1,319 @@
+// Macropad bridge for Terrain (Work Louder x Figma Creator Micro, VID 0x574c PID 0xe6e3).
+//
+// - Loads & hot-reloads versioned layout configs from macropad/config.json -> macropad/configs/<name>.json
+// - Supervises the zero-dep macOS IOKit exclusive HID bridge (macropad/micropad.py listen)
+// - Brings the Terrain browser window/tab to focus on macOS when a binding has focusWindow: true
+// - Broadcasts decoded pad actions to connected browser tabs over SSE (`event: pad`)
+// - Optionally syncs the diffuse underglow RGB LED around the pad with session/approval status
+import fs from 'node:fs';
+import path from 'node:path';
+import { EventEmitter } from 'node:events';
+import { execFile, spawn } from 'node:child_process';
+import { fileURLToPath } from 'node:url';
+
+const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+const PAD_DIR = path.join(ROOT, 'macropad');
+const CONFIGS_DIR = path.join(PAD_DIR, 'configs');
+const ACTIVE_FILE = path.join(PAD_DIR, 'config.json');
+const BRIDGE_SCRIPT = path.join(PAD_DIR, 'micropad.py');
+
+const bus = new EventEmitter();
+bus.setMaxListeners(64);
+
+let activeName = 'v1-default';
+let activeConfig = null;
+let availableConfigs = [];
+let hwStatus = { connected: false, seized: false, via: false, needsInputMonitoring: false };
+let child = null;
+let restartTimer = null;
+let stopped = false;
+let serverPort = 7878;
+let lastLedSig = '';
+let lastSessions = [];
+let lastSelectedEngine = 'antigravity';
+let focusBusy = false;
+
+function readJsonSafe(file) {
+  try { return JSON.parse(fs.readFileSync(file, 'utf8')); } catch { return null; }
+}
+
+function loadConfigs(notify = true) {
+  let names = [];
+  try {
+    names = fs.readdirSync(CONFIGS_DIR)
+      .filter(f => f.endsWith('.json'))
+      .map(f => f.slice(0, -5))
+      .sort();
+  } catch {}
+  availableConfigs = names;
+
+  const ptr = readJsonSafe(ACTIVE_FILE);
+  const want = (ptr && typeof ptr.active === 'string' && ptr.active) || names[0] || 'v1-default';
+  const cfg = readJsonSafe(path.join(CONFIGS_DIR, `${want}.json`));
+  if (cfg) {
+    activeName = want;
+    activeConfig = cfg;
+  } else if (names.length) {
+    activeName = names[0];
+    activeConfig = readJsonSafe(path.join(CONFIGS_DIR, `${names[0]}.json`));
+  }
+  if (notify) {
+    bus.emit('state', padState());
+    syncLed();
+  }
+}
+
+export function padState() {
+  return {
+    active: activeName,
+    configs: availableConfigs,
+    config: activeConfig,
+    hardware: hwStatus,
+  };
+}
+
+export function switchPadConfig(name) {
+  if (!name || typeof name !== 'string' || !/^[\w.-]+$/.test(name)) {
+    throw new Error('Invalid config name');
+  }
+  const target = path.join(CONFIGS_DIR, `${name}.json`);
+  if (!fs.existsSync(target)) throw new Error(`Config '${name}' not found`);
+  const parsed = readJsonSafe(target);
+  if (!parsed) throw new Error(`Config '${name}' contains invalid JSON`);
+  fs.writeFileSync(ACTIVE_FILE, JSON.stringify({ active: name }, null, 2) + '\n');
+  loadConfigs(true);
+  return padState();
+}
+
+export function focusTerrainWindow(port = serverPort) {
+  if (process.platform !== 'darwin' || focusBusy) return;
+  focusBusy = true;
+  const p = String(port);
+  // Check only already-running Chromium/Safari browsers so we never launch a closed app.
+  const script = `
+set target1 to "127.0.0.1:${p}"
+set target2 to "localhost:${p}"
+tell application "System Events"
+  set runningApps to name of every application process
+end tell
+
+repeat with browserName in {"Brave Browser", "Google Chrome", "Arc", "Dia", "Vivaldi", "Microsoft Edge"}
+  if runningApps contains (browserName as text) then
+    try
+      tell application (browserName as text)
+        repeat with w in windows
+          set idx to 0
+          repeat with t in tabs of w
+            set idx to idx + 1
+            set u to URL of t
+            if u contains target1 or u contains target2 then
+              set active tab index of w to idx
+              set index of w to 1
+              activate
+              return "ok:" & (browserName as text)
+            end if
+          end repeat
+        end repeat
+      end tell
+    end try
+  end if
+end repeat
+
+if runningApps contains "Safari" then
+  try
+    tell application "Safari"
+      repeat with w in windows
+        repeat with t in tabs of w
+          set u to URL of t
+          if u contains target1 or u contains target2 then
+            set current tab of w to t
+            set index of w to 1
+            activate
+            return "ok:Safari"
+          end if
+        end repeat
+      end repeat
+    end tell
+  end try
+end if
+
+return "not_found"
+`;
+  execFile('osascript', ['-e', script], { timeout: 2000 }, () => {
+    focusBusy = false;
+  });
+}
+
+function sendToBridge(obj) {
+  if (!child || !child.stdin || child.killed || !child.stdin.writable) return;
+  try { child.stdin.write(JSON.stringify(obj) + '\n'); } catch {}
+}
+
+function syncLed() {
+  if (!hwStatus.via || !activeConfig || !activeConfig.led || activeConfig.led.syncStatus === false) return;
+  const led = activeConfig.led;
+  const colors = led.colors || {};
+  const hasAlert = lastSessions.some(s => s && s.status === 'awaiting_permission');
+  let hue, sat, effect, brightness;
+  if (hasAlert) {
+    [hue, sat] = colors.alert || [0, 255];
+    effect = 2; // breathing
+    brightness = Math.min(200, (led.brightness || 110) + 40);
+  } else if (lastSelectedEngine === 'claude') {
+    [hue, sat] = colors.claude || [96, 240];
+    effect = led.effect != null ? led.effect : 1;
+    brightness = led.brightness != null ? led.brightness : 110;
+  } else if (lastSelectedEngine === 'antigravity') {
+    [hue, sat] = colors.antigravity || [224, 240];
+    effect = led.effect != null ? led.effect : 1;
+    brightness = led.brightness != null ? led.brightness : 110;
+  } else {
+    [hue, sat] = colors.idle || [140, 180];
+    effect = led.effect != null ? led.effect : 1;
+    brightness = led.brightness != null ? led.brightness : 110;
+  }
+  const sig = `${hue}:${sat}:${brightness}:${effect}`;
+  if (sig === lastLedSig) return;
+  lastLedSig = sig;
+  sendToBridge({ type: 'led', hue, sat, brightness, effect });
+}
+
+export function updatePadSessions(sessions, selectedEngine) {
+  if (Array.isArray(sessions)) lastSessions = sessions;
+  if (selectedEngine) lastSelectedEngine = selectedEngine;
+  syncLed();
+}
+
+export function dispatchPadControl(control, extra = {}) {
+  const bindings = (activeConfig && activeConfig.bindings) || {};
+  const binding = bindings[control];
+  if (!binding || !binding.action) {
+    return { handled: false, control };
+  }
+  const payload = Object.assign({}, binding, extra, {
+    control,
+    config: activeName,
+    ts: Date.now(),
+  });
+  if (payload.focusWindow) focusTerrainWindow(serverPort);
+  bus.emit('event', payload);
+  return { handled: true, payload };
+}
+
+export function dispatchPadAction(actionPayload) {
+  if (!actionPayload || typeof actionPayload !== 'object') throw new Error('Invalid pad payload');
+  if (actionPayload.control && !actionPayload.action) {
+    return dispatchPadControl(actionPayload.control, actionPayload);
+  }
+  if (!actionPayload.action) throw new Error('Missing action or control');
+  const payload = Object.assign({ ts: Date.now(), config: activeName }, actionPayload);
+  if (payload.focusWindow) focusTerrainWindow(serverPort);
+  bus.emit('event', payload);
+  return { handled: true, payload };
+}
+
+export function onPadEvent(fn) {
+  bus.on('event', fn);
+  return () => bus.off('event', fn);
+}
+
+export function onPadState(fn) {
+  bus.on('state', fn);
+  return () => bus.off('state', fn);
+}
+
+function startBridge() {
+  if (stopped || process.platform !== 'darwin' || process.env.TERRAIN_PAD === '0') return;
+  if (!fs.existsSync(BRIDGE_SCRIPT)) return;
+  if (child && !child.killed) return;
+
+  const proc = spawn('python3', [BRIDGE_SCRIPT, 'listen'], {
+    stdio: ['pipe', 'pipe', 'pipe'],
+    cwd: ROOT,
+  });
+  child = proc;
+
+  let buf = '';
+  proc.stdout.setEncoding('utf8');
+  proc.stdout.on('data', chunk => {
+    buf += chunk;
+    let idx;
+    while ((idx = buf.indexOf('\n')) >= 0) {
+      const line = buf.slice(0, idx).trim();
+      buf = buf.slice(idx + 1);
+      if (!line) continue;
+      let msg;
+      try { msg = JSON.parse(line); } catch { continue; }
+      if (msg.type === 'status') {
+        const wasVia = hwStatus.via;
+        hwStatus = {
+          connected: !!msg.connected,
+          seized: !!msg.seized,
+          via: !!msg.via,
+          needsInputMonitoring: !!msg.needsInputMonitoring,
+        };
+        if (hwStatus.needsInputMonitoring) {
+          console.log('[macropad] Creator Micro detected, but macOS blocked exclusive HID capture. Grant Input Monitoring to your terminal/node app in System Settings -> Privacy & Security -> Input Monitoring for global (unfocused) shortcuts.');
+        }
+        if (hwStatus.via && !wasVia) lastLedSig = '';
+        bus.emit('state', padState());
+        syncLed();
+      } else if (msg.type === 'control' && msg.control) {
+        dispatchPadControl(msg.control);
+      }
+    }
+  });
+
+  proc.stderr.setEncoding('utf8');
+  proc.stderr.on('data', d => {
+    const s = d.trim();
+    if (s) console.error('[macropad]', s);
+  });
+
+  proc.on('exit', () => {
+    if (child === proc) child = null;
+    hwStatus = { connected: false, seized: false, via: false, needsInputMonitoring: false };
+    lastLedSig = '';
+    bus.emit('state', padState());
+    if (!stopped) {
+      clearTimeout(restartTimer);
+      restartTimer = setTimeout(startBridge, 3000);
+    }
+  });
+}
+
+function watchConfigs() {
+  let debounce = null;
+  const reload = () => {
+    clearTimeout(debounce);
+    debounce = setTimeout(() => loadConfigs(true), 120);
+  };
+  try { fs.watch(PAD_DIR, { persistent: false }, reload); } catch {}
+  try { fs.watch(CONFIGS_DIR, { persistent: false }, reload); } catch {}
+}
+
+export function initPad(port, hub) {
+  serverPort = port || 7878;
+  loadConfigs(false);
+  watchConfigs();
+  startBridge();
+
+  if (hub) {
+    const pushList = () => {
+      try { updatePadSessions(hub.list()); } catch {}
+    };
+    hub.on('list', pushList);
+    pushList();
+  }
+
+  const cleanup = () => {
+    stopped = true;
+    clearTimeout(restartTimer);
+    if (child && !child.killed) {
+      try { child.kill('SIGTERM'); } catch {}
+    }
+  };
+  process.once('exit', cleanup);
+  process.once('SIGTERM', cleanup);
+  process.once('SIGINT', cleanup);
+}

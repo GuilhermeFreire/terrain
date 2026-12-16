@@ -1,0 +1,96 @@
+{
+  "name": "v1-default",
+  "version": 1,
+  "description": "Initial Terrain layout for Work Louder x Figma Creator Micro (2-4-4-2 keys + 2 dials)",
+  "device": {
+    "name": "Work Louder Creator Micro",
+    "vid": "0x574c",
+    "pid": "0xe6e3",
+    "layout": "2-4-4-2"
+  },
+  "led": {
+    "syncStatus": true,
+    "brightness": 110,
+    "effect": 1,
+    "colors": {
+      "antigravity": [224, 240],
+      "claude": [96, 240],
+      "alert": [0, 255],
+      "idle": [140, 180]
+    }
+  },
+  "bindings": {
+    "D1_CCW": {
+      "action": "comms_step",
+      "delta": -1,
+      "label": "Prev chat msg"
+    },
+    "D1_CW": {
+      "action": "comms_step",
+      "delta": 1,
+      "label": "Next chat msg"
+    },
+    "D1_CLICK": {
+      "action": "comms_live",
+      "label": "Snap chat live"
+    },
+    "D2_CCW": {
+      "action": "session_step",
+      "delta": -1,
+      "label": "Prev session"
+    },
+    "D2_CW": {
+      "action": "session_step",
+      "delta": 1,
+      "label": "Next session"
+    },
+    "D2_CLICK": {
+      "action": "toggle_hive",
+      "label": "Toggle Hive/List"
+    },
+    "K1": {
+      "action": "comms_activate",
+      "focusWindow": true,
+      "label": "Go to message"
+    },
+    "K2": {
+      "action": "new_session",
+      "focusWindow": true,
+      "label": "New session"
+    },
+    "K3": {
+      "action": "focus_pane",
+      "slot": 1,
+      "label": "Focus pane 1"
+    },
+    "K4": {
+      "action": "focus_pane",
+      "slot": 2,
+      "label": "Focus pane 2"
+    },
+    "K5": {
+      "action": "focus_pane",
+      "slot": 3,
+      "label": "Focus pane 3"
+    },
+    "K6": {
+      "action": "focus_pane",
+      "slot": 4,
+      "label": "Focus pane 4"
+    },
+    "K7": null,
+    "K8": null,
+    "K9": null,
+    "K10": null,
+    "K11": {
+      "action": "jump_alert_or_last",
+      "focusWindow": true,
+      "label": "Approval / Last"
+    },
+    "K12": {
+      "action": "focus_prompt",
+      "focusWindow": true,
+      "label": "Focus chat box"
+    }
+  }
+}

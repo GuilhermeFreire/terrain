@@ -1,0 +1,10 @@
+#!/bin/sh
+# Manage the Work Louder x Figma Creator Micro macro pad for Terrain.
+# Examples:
+#   ./bin/macropad flash-terrain   # one-time flash of canonical Terrain keycodes to Layer 0
+#   ./bin/macropad list            # list versioned layouts in macropad/configs/
+#   ./bin/macropad use v1-default  # switch active layout (hot-reloads Terrain live)
+#   ./bin/macropad show            # print active bindings
+#   ./bin/macropad restore-stock   # restore original Figma EEPROM keymap
+DIR="$(dirname "$(realpath "$0")")/.."
+exec python3 "$DIR/macropad/micropad.py" "$@"

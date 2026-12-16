@@ -849,6 +849,24 @@ class Session {
       setTimeout(() => this.screenDirty(), 180);
       return;
     }
+    // Guard against typing bare 'y'/'n' into an open "> " prompt box when no real confirmation
+    // dialog is on screen (e.g. stale statusLine or subagent approval that requires Ctrl+K instead).
+    if (choice === 'y' || choice === 'n') {
+      const box = this.screen ? this.screen.confirmBox() : null;
+      const hasExplicitYN = !!(box && box.options && box.options.some(o => o.key === choice));
+      if (!this.dialog && !hasExplicitYN) {
+        if (this.subagentApproval && choice === 'y') {
+          this.key('ctrl-k');
+          setTimeout(() => this.screenDirty(), 180);
+          if (p) { p.answered = Date.now(); this.rev++; }
+          return;
+        }
+        if (this.screen && this.screen.hasPromptBox()) {
+          if (p) { p.answered = Date.now(); this.rev++; }
+          throw new Error('No confirmation dialog active on screen (blocked stray "' + choice + '")');
+        }
+      }
+    }
     if (this.dialog && !this.dialog.numbered && /^\d+$/.test(String(choice))) {
       await this.menu(+choice);
       if (text && p && p.kind === 'permission') { await sleep(700); await this.prompt(text); }
@@ -1084,37 +1102,43 @@ class Session {
       terrains,
       activeTerrainId,
       checkpoints: evs.filter(e => e.kind === 'user' && !e.slash).slice(-12).map(e => ({ ts: e.ts, at: e.at, label: clip(e.text.replace(/\s+/g, ' '), 60) })),
-      permissionRequest: p && p.kind === 'permission' ? (() => {
+      permissionRequest: (() => {
         const box = this.screen ? this.screen.confirmBox() : null;
-        let tool = p.tool, toolKind = p.toolKind || this.engine.toolKind(p.tool), inp = p.input || {};
-        if (tool === 'tool_confirmation' || !Object.keys(inp).length) {
-          for (let i = this.events.length - 1; i >= Math.max(0, this.events.length - 20); i--) {
-            const e = this.events[i];
-            if (e.kind === 'user') break;
-            if (e.kind === 'tool' && e.status === 'running') {
-              tool = e.name; toolKind = e.toolKind || this.engine.toolKind(e.name); inp = e.input || {}; break;
+        const hasParentOpts = !!(dlg && dlg.options && dlg.options.length) || !!(box && box.options && box.options.length);
+        // When a subagent approval banner is visible and there's no parent dialog/confirmBox on screen,
+        // prefer the subagent approval (Ctrl+K) over Antigravity's generic defaultOptions ('y'/'n') fallback.
+        const useParent = !!(p && p.kind === 'permission' && (!this.subagentApproval || hasParentOpts));
+        if (useParent) {
+          let tool = p.tool, toolKind = p.toolKind || this.engine.toolKind(p.tool), inp = p.input || {};
+          if (tool === 'tool_confirmation' || !Object.keys(inp).length) {
+            for (let i = this.events.length - 1; i >= Math.max(0, this.events.length - 20); i--) {
+              const e = this.events[i];
+              if (e.kind === 'user') break;
+              if (e.kind === 'tool' && e.status === 'running') {
+                tool = e.name; toolKind = e.toolKind || this.engine.toolKind(e.name); inp = e.input || {}; break;
+              }
             }
           }
+          const cmd = inp.command || inp.CommandLine || inp.file_path || inp.Path || inp.TargetFile || inp.url || inp.pattern || inp.query
+            || (box && box.command) || (dlg && dlg.title) || (box && box.title) || '';
+          const dlgOpts = (dlg && dlg.options || []).map(o => ({ key: String(o.n), label: o.label, selected: o.selected }));
+          const boxOpts = (box && box.options || []).map(o => ({ key: String(o.key || o.n), label: o.label, selected: o.selected }));
+          const options = dlgOpts.length ? dlgOpts : boxOpts.length ? boxOpts : (p.defaultOptions || []);
+          const screenText = (dlg && dlg.text) || (box && box.text) || '';
+          const bypassSandbox = !!(inp.BypassSandbox || /outside.*sandbox|bypass.*sandbox/i.test(screenText));
+          return {
+            id: p.id, tool, toolKind, mode: p.mode, input: inp,
+            command: cmd,
+            description: inp.description || inp.toolSummary || '',
+            title: (dlg && dlg.title) || (box && box.title) || '',
+            text: screenText,
+            bypassSandbox,
+            options,
+            suggestions: p.suggestions,
+            subagent: p.subagent || null,
+          };
         }
-        const cmd = inp.command || inp.CommandLine || inp.file_path || inp.Path || inp.TargetFile || inp.url || inp.pattern || inp.query
-          || (box && box.command) || (dlg && dlg.title) || (box && box.title) || '';
-        const dlgOpts = (dlg && dlg.options || []).map(o => ({ key: String(o.n), label: o.label, selected: o.selected }));
-        const boxOpts = (box && box.options || []).map(o => ({ key: String(o.key || o.n), label: o.label, selected: o.selected }));
-        const options = dlgOpts.length ? dlgOpts : boxOpts.length ? boxOpts : (p.defaultOptions || []);
-        const screenText = (dlg && dlg.text) || (box && box.text) || '';
-        const bypassSandbox = !!(inp.BypassSandbox || /outside.*sandbox|bypass.*sandbox/i.test(screenText));
-        return {
-          id: p.id, tool, toolKind, mode: p.mode, input: inp,
-          command: cmd,
-          description: inp.description || inp.toolSummary || '',
-          title: (dlg && dlg.title) || (box && box.title) || '',
-          text: screenText,
-          bypassSandbox,
-          options,
-          suggestions: p.suggestions,
-          subagent: p.subagent || null,
-        };
-      })() : (!p && !dlg && this.subagentApproval ? (() => {
+        if (!dlg && this.subagentApproval) {
         const sa = this.subagentApproval;
         const pendingSubs = this.engine.inspectPendingSubagents ? this.engine.inspectPendingSubagents(this) : [];
         const norm = x => String(x || '').toLowerCase().replace(/\s+/g, ' ').trim();
@@ -1182,7 +1206,9 @@ class Session {
             others,
           },
         };
-      })() : null),
+        }
+        return null;
+      })(),
       question: p && p.kind === 'question' ? (() => {
         const rawQs = Array.isArray(p.input.questions) ? p.input.questions : [];
         const normQs = rawQs.map((q, idx) => ({

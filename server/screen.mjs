@@ -342,6 +342,20 @@ export class Screen {
     };
   }
 
+  // True when an interactive "> ..." prompt input box is currently visible near the bottom of the screen.
+  // Used to prevent bare 'y'/'n' approval fallback keys from accidentally typing into the user's prompt.
+  hasPromptBox() {
+    const L = this.lines();
+    let end = L.length - 1;
+    while (end > 0 && !L[end].trim()) end--;
+    if (end < 1) return false;
+    const isRule = r => r >= 0 && r < L.length && /^\s*[─╌━═]{10,}\s*$/.test(L[r]);
+    for (let r = end; r >= Math.max(0, end - 18); r--) {
+      if (/^\s*>\s*/.test(L[r]) && isRule(r - 1)) return true;
+    }
+    return false;
+  }
+
   // Detect Antigravity CLI's inline subagent approval banner ("┃ self needs approval for Bash" /
   // "┃ ctrl+k approve · alt+j manage") and/or blocked subagent footer rows ("● Agent(...) Blocked · Bash").
   // Anchored strictly to the prompt box geometry so assistant prose/tables quoting those strings never false-trigger.

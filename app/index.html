@@ -3732,7 +3732,7 @@ function renderPermission(){
   $$('#perm .opt').forEach(b => b.onclick = () => answerPerm(b.dataset.k));
 }
 async function answerPerm(k){
-  const b = $(`#perm .opt[data-k="${k}"]`); if (!b || !needLink()) return;
+  const b = $(`#perm .opt[data-k="${k}"]`); if (!b || b.classList.contains('chosen') || !needLink()) return;
   const pr = F.permissionRequest;
   const isSubBanner = !!(pr && pr.subagent && pr.subagent.banner);
   b.classList.add('chosen');

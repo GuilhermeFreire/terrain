@@ -5529,29 +5529,44 @@ function applyCommsPadFocus(){
 function padCommsStep(delta){
   const list = padCommsIndices();
   if (!list.length){ toast('No messages yet'); return; }
+  const feed = $('#feed');
   let pos = list.indexOf(commsFocusIdx);
   if (pos < 0){
-    pos = delta < 0 ? list.length - 1 : 0;
+    if (delta > 0){
+      // Already at bottom with no message focused: stay at the latest message, never wrap to top
+      pos = list.length - 1;
+    } else {
+      pos = list.length - 1;
+    }
   } else {
-    const next = pos + (delta > 0 ? 1 : -1);
-    if (next >= list.length){ padCommsLive(); return; }
-    pos = Math.max(0, next);
+    const next = Math.max(0, Math.min(list.length - 1, pos + (delta > 0 ? 1 : -1)));
+    if (next === pos){
+      // Clamped at top or bottom: keep scrolled to edge without wrapping
+      if (feed && pos === list.length - 1 && delta > 0){
+        follow = true;
+        feed.scrollTop = feed.scrollHeight;
+      } else if (feed && pos === 0 && delta < 0){
+        feed.scrollTop = 0;
+      }
+      return;
+    }
+    pos = next;
   }
   const idx = list[pos];
   commsFocusIdx = idx;
-  follow = false;
+  follow = (pos === list.length - 1 && delta > 0);
   if (feedStart != null && idx < feedStart){
     feedStart = Math.max(0, idx - 15);
     fedKeys = [];
-    $('#feed').innerHTML = '';
+    feed.innerHTML = '';
     renderFeed();
   } else {
     applyCommsPadFocus();
     const meta = $('#commsH .meta');
-    if (meta && meta.firstChild) meta.firstChild.textContent = meta.firstChild.textContent.replace('FOLLOWING ▾', 'SCROLLED UP');
+    if (meta && meta.firstChild && !follow) meta.firstChild.textContent = meta.firstChild.textContent.replace('FOLLOWING ▾', 'SCROLLED UP');
   }
   const el = $(`#feed .ev[data-i="${idx}"]`);
-  if (el) scrollWithin($('#feed'), el, { block:'center', pad:20 });
+  if (el) scrollWithin(feed, el, { block:'center', pad:20 });
 }
 
 function padCommsLive(){
@@ -5627,6 +5642,35 @@ function padFocusPane(slot){
   updatePanes();
 }
 
+function padScrollPane(slot, delta){
+  const slots = visiblePaneSlots();
+  const id = slots[slot - 1];
+  if (!id) return;
+  const pane = paneEl(id);
+  if (!pane) return;
+  const dir = delta > 0 ? 1 : -1;
+  if (id === 'img'){
+    const imgs = (F && F.images || []).slice(-12);
+    if (imgs.length > 1){
+      const cur = imgs.findIndex(im => im.key === imgSel);
+      const next = Math.max(0, Math.min(imgs.length - 1, (cur < 0 ? imgs.length - 1 : cur) + dir));
+      imgSel = imgs[next].key;
+      updatePanes();
+    }
+    return;
+  }
+  const box = pane.querySelector('.mbody, .fbody, .tbody, .pgbody')
+    || [...pane.querySelectorAll('*')].find(el => el.scrollHeight > el.clientHeight + 4 && getComputedStyle(el).overflowY !== 'visible');
+  if (box){
+    box.scrollTop += dir * 130;
+    return;
+  }
+  const fr = pane.querySelector('iframe');
+  if (fr && fr.contentWindow){
+    try { fr.contentWindow.scrollBy(0, dir * 130); } catch (e){}
+  }
+}
+
 function padJumpAlertOrLast(){
   const waiting = SESSIONS.filter(s => s && s.status === 'awaiting_permission');
   if (waiting.length){
@@ -5681,12 +5725,14 @@ function padFocusPrompt(){
 function runPadAction(ev){
   if (!ev || !ev.action) return;
   if (ev.control) flashPadControl(ev.control);
+  if (Array.isArray(ev.held)) ev.held.forEach(h => flashPadControl(h));
   switch (ev.action){
     case 'comms_step': padCommsStep(ev.delta || 1); break;
     case 'comms_activate': padCommsActivate(); break;
     case 'comms_live': padCommsLive(); break;
     case 'session_step': padSessionStep(ev.delta || 1); break;
     case 'focus_pane': padFocusPane(+(ev.slot || 1)); break;
+    case 'scroll_pane': padScrollPane(+(ev.slot || 1), ev.delta || 1); break;
     case 'jump_alert_or_last': padJumpAlertOrLast(); break;
     case 'focus_prompt': padFocusPrompt(); break;
     case 'new_session': openNew(); break;
@@ -5759,6 +5805,7 @@ function handlePadKeydown(e){
   if (b && b.action) runPadAction(Object.assign({ control:ctrl }, b));
   return true;
 }
+
 /* ---- Macropad visual cheat-sheet panel in right column ---- */
 let padPanelClosed = false;
 try { padPanelClosed = localStorage.getItem('terrain.padPanelClosed') === '1'; } catch (e){}
@@ -5809,11 +5856,15 @@ function padDialHtml(id, ccw, cw, clk){
   </button>`;
 }
 
-function padKeyHtml(id, b){
+function padKeyHtml(id, b, combos){
   if (!b || !b.action){
     return `<div class="pad-k empty" data-pad-ctrl="${id}" data-tip="${esc(id + ' · Unmapped')}"><span class="pk-id">${id}</span><span class="pk-lb">—</span></div>`;
   }
-  const tip = `${id} · ${b.label || b.action}` + (b.focusWindow ? '\nGlobal: brings Terrain window to focus' : '') + '\nClick to trigger';
+  const hasDialCombo = combos && (combos[id + '+D1_CCW'] || combos[id + '+D1_CW']);
+  const tip = `${id} · ${b.label || b.action}`
+    + (hasDialCombo ? `\nHold ${id} + ↺↻ D1: Scroll pane ${b.slot || ''}` : '')
+    + (b.focusWindow ? '\nGlobal: brings Terrain window to focus' : '')
+    + '\nClick to trigger';
   return `<button class="pad-k${b.focusWindow ? ' glob' : ''}" data-pad-ctrl="${id}" data-pad-click="${id}" data-tip="${esc(tip)}">
     <span class="pk-id">${id}</span>
     <span class="pk-lb">${esc(padShortLabel(b))}</span>
@@ -5824,6 +5875,7 @@ function padPanelHtml(){
   if (!PAD_STATE || !PAD_STATE.config) return '';
   const cfg = PAD_STATE.config;
   const B = cfg.bindings || {};
+  const C = cfg.combos || {};
   const hw = PAD_STATE.hardware || {};
   const configs = PAD_STATE.configs || [];
   const multi = configs.length > 1;
@@ -5834,14 +5886,14 @@ function padPanelHtml(){
   const body = padPanelClosed ? '' : `<div class="pb">
     <div class="pad-grid">
       ${padDialHtml('D1', B.D1_CCW, B.D1_CW, B.D1_CLICK)}
-      ${padKeyHtml('K1', B.K1)}
-      ${padKeyHtml('K2', B.K2)}
+      ${padKeyHtml('K1', B.K1, C)}
+      ${padKeyHtml('K2', B.K2, C)}
       ${padDialHtml('D2', B.D2_CCW, B.D2_CW, B.D2_CLICK)}
-      ${padKeyHtml('K3', B.K3)}${padKeyHtml('K4', B.K4)}${padKeyHtml('K5', B.K5)}${padKeyHtml('K6', B.K6)}
-      ${padKeyHtml('K7', B.K7)}${padKeyHtml('K8', B.K8)}${padKeyHtml('K9', B.K9)}${padKeyHtml('K10', B.K10)}
-      <div class="pad-sp"></div>${padKeyHtml('K11', B.K11)}${padKeyHtml('K12', B.K12)}<div class="pad-leds${hw.connected ? ' on' : ''}" data-tip="Hardware layer indicator LEDs"><i></i><i></i><i></i></div>
+      ${padKeyHtml('K3', B.K3, C)}${padKeyHtml('K4', B.K4, C)}${padKeyHtml('K5', B.K5, C)}${padKeyHtml('K6', B.K6, C)}
+      ${padKeyHtml('K7', B.K7, C)}${padKeyHtml('K8', B.K8, C)}${padKeyHtml('K9', B.K9, C)}${padKeyHtml('K10', B.K10, C)}
+      <div class="pad-sp"></div>${padKeyHtml('K11', B.K11, C)}${padKeyHtml('K12', B.K12, C)}<div class="pad-leds${hw.connected ? ' on' : ''}" data-tip="Hardware layer indicator LEDs"><i></i><i></i><i></i></div>
     </div>
-    <div class="pad-ft"><span><b>●</b> GLOBAL FOCUS</span><span>${hw.connected ? (hw.kbdOpen ? 'GLOBAL · LIVE' : hw.needsInputMonitoring ? 'BROWSER ONLY' : 'CONNECTED') : 'STANDBY'}</span></div>
+    <div class="pad-ft"><span><b>●</b> GLOBAL · HOLD K3-K6+D1 SCROLL</span><span>${hw.connected ? (hw.kbdOpen ? 'GLOBAL · LIVE' : hw.needsInputMonitoring ? 'BROWSER ONLY' : 'CONNECTED') : 'STANDBY'}</span></div>
   </div>`;
   return `<div class="pn pad-pn" id="padPanel"><div class="ph"><i class="pd-dot${hw.connected ? ' on' : ''}" data-tip="${esc(hwTip)}"></i>Macropad <span class="jp">鍵盤</span><span class="meta"><button class="pd-cfg" data-pad-cycle="1" data-tip="${esc(cfgTip)}">${esc(PAD_STATE.active || 'v1')}</button><button class="pd-tog" data-pad-tog="1" data-tip="${padPanelClosed ? 'Expand keypad map' : 'Collapse keypad map'}">${padPanelClosed ? '+' : '–'}</button></span></div>${body}</div>`;
 }

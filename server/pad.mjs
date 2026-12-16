@@ -206,17 +206,30 @@ export function updatePadSessions(sessions, selectedEngine) {
 }
 
 export function dispatchPadControl(control, extra = {}) {
+  const held = Array.isArray(extra.held) ? extra.held : [];
+  const combos = (activeConfig && activeConfig.combos) || {};
   const bindings = (activeConfig && activeConfig.bindings) || {};
-  const binding = bindings[control];
+  let binding = null;
+  let matchedCombo = null;
+  for (const h of held) {
+    const key = `${h}+${control}`;
+    if (combos[key] && combos[key].action) {
+      binding = combos[key];
+      matchedCombo = key;
+      break;
+    }
+  }
+  if (!binding) binding = bindings[control];
   if (!binding || !binding.action) {
-    return { handled: false, control };
+    return { handled: false, control, held };
   }
   const payload = Object.assign({}, binding, extra, {
     control,
+    combo: matchedCombo,
     config: activeName,
     ts: Date.now(),
   });
-  recentEvents.push({ control, action: payload.action, focusWindow: !!payload.focusWindow, ts: payload.ts });
+  recentEvents.push({ control, combo: matchedCombo, action: payload.action, focusWindow: !!payload.focusWindow, ts: payload.ts });
   if (recentEvents.length > 20) recentEvents = recentEvents.slice(-20);
   if (payload.focusWindow) focusTerrainWindow(serverPort);
   bus.emit('event', payload);
@@ -285,7 +298,7 @@ function startBridge() {
         bus.emit('state', padState());
         syncLed();
       } else if (msg.type === 'control' && msg.control) {
-        dispatchPadControl(msg.control);
+        dispatchPadControl(msg.control, msg.held ? { held: msg.held } : {});
       }
     }
   });

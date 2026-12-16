@@ -95,5 +95,55 @@
       "focusWindow": true,
       "label": "Focus chat box"
     }
+  },
+  "combos": {
+    "K3+D1_CCW": {
+      "action": "scroll_pane",
+      "slot": 1,
+      "delta": -1,
+      "label": "Scroll pane 1 up"
+    },
+    "K3+D1_CW": {
+      "action": "scroll_pane",
+      "slot": 1,
+      "delta": 1,
+      "label": "Scroll pane 1 down"
+    },
+    "K4+D1_CCW": {
+      "action": "scroll_pane",
+      "slot": 2,
+      "delta": -1,
+      "label": "Scroll pane 2 up"
+    },
+    "K4+D1_CW": {
+      "action": "scroll_pane",
+      "slot": 2,
+      "delta": 1,
+      "label": "Scroll pane 2 down"
+    },
+    "K5+D1_CCW": {
+      "action": "scroll_pane",
+      "slot": 3,
+      "delta": -1,
+      "label": "Scroll pane 3 up"
+    },
+    "K5+D1_CW": {
+      "action": "scroll_pane",
+      "slot": 3,
+      "delta": 1,
+      "label": "Scroll pane 3 down"
+    },
+    "K6+D1_CCW": {
+      "action": "scroll_pane",
+      "slot": 4,
+      "delta": -1,
+      "label": "Scroll pane 4 up"
+    },
+    "K6+D1_CW": {
+      "action": "scroll_pane",
+      "slot": 4,
+      "delta": 1,
+      "label": "Scroll pane 4 down"
+    }
   }
 }

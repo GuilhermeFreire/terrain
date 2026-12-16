@@ -519,6 +519,7 @@ class PadBridge:
         self.kbd_dev: ctypes.c_void_p | None = None
         self.kbd_buf = (ctypes.c_uint8 * 64)()
         self.prev_keys: set[int] = set()
+        self.held_usage_to_ctrl: dict[int, str] = {}
         self.via_dev: ctypes.c_void_p | None = None
         self.seized = False
         self.running = True
@@ -574,6 +575,7 @@ class PadBridge:
                 self.kbd_dev = dev
                 self.seized = seized
                 self.prev_keys.clear()
+                self.held_usage_to_ctrl.clear()
                 self.io.IOHIDDeviceScheduleWithRunLoop(dev, self.runloop, self.runloop_mode)
                 self.io.IOHIDDeviceRegisterInputReportCallback(dev, self.kbd_buf, 64, self._on_report_cb, None)
             self._emit_status()
@@ -587,6 +589,7 @@ class PadBridge:
             self.kbd_dev = None
             self.seized = False
             self.prev_keys.clear()
+            self.held_usage_to_ctrl.clear()
             self._emit_status()
 
     def _on_report(self, _ctx, _res, _sender, _rtype, _rid, report, length) -> None:
@@ -596,6 +599,9 @@ class PadBridge:
         # Standard 8-byte USB Boot Keyboard report: [mod_byte, reserved, k0..k5]
         mods = data[0]
         keys = {k for k in data[2:min(length, 8)] if k != 0}
+        released = self.prev_keys - keys
+        for u in released:
+            self.held_usage_to_ctrl.pop(u, None)
         new_keys = keys - self.prev_keys
         self.prev_keys = keys
         if not new_keys:
@@ -605,7 +611,12 @@ class PadBridge:
         for usage in sorted(new_keys):
             ctrl = HID_TO_CONTROL.get((usage, has_ctrl, has_shift))
             if ctrl:
-                _emit({"type": "control", "control": ctrl, "ts": int(time.time() * 1000)})
+                held = [c for u, c in self.held_usage_to_ctrl.items() if u != usage]
+                self.held_usage_to_ctrl[usage] = ctrl
+                ev: dict[str, Any] = {"type": "control", "control": ctrl, "ts": int(time.time() * 1000)}
+                if held:
+                    ev["held"] = held
+                _emit(ev)
 
     def _set_led(self, msg: dict[str, Any]) -> None:
         if not self.via_dev:

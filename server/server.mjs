@@ -266,7 +266,12 @@ async function handler(req, res) {
       hub.listChanged();
       return send(res, 200, { ok: true, shortTag: s.summaryRow().shortTag });
     }
-    else await s.answer(body);
+    else {
+      await s.answer(body);
+      hub.changedNow(s);
+      hub.listChangedNow();
+      return send(res, 200, { ok: true });
+    }
     hub.changed(s);
     return send(res, 200, { ok: true });
   } catch (e) {

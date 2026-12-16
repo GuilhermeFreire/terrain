@@ -341,6 +341,7 @@ class Session {
     this.screen = null;
     this.dialog = null;
     this.subagentApproval = null;
+    this.subagentSeq = 0;
     this.pending = null;
     this.status = null;
     this.notice = null;
@@ -718,40 +719,53 @@ class Session {
     this.rev++;
   }
 
+  refreshScreen(emit = false) {
+    if (!this.screen) return false;
+    const d = this.screen.dialog();
+    const hadDlg = !!this.dialog;
+    const was = JSON.stringify(this.dialog);
+    const sa = this.screen.subagentApproval ? this.screen.subagentApproval() : null;
+    const hadSa = !!this.subagentApproval;
+    const wasSa = JSON.stringify(this.subagentApproval);
+    const md = this.screen.mode();
+    if (md && md !== this.permissionMode) { this.permissionMode = md; this.rev++; if (emit) this.hub.changed(this); }
+    const sp = this.screen.spinner();
+    const spKey = sp ? sp.verb + (sp.thinking ? '+' : '') + (sp.tool ? '!' : '') : '';
+    if (spKey !== (this.spinKey || '')) {
+      this.spinKey = spKey;
+      this.spin = sp ? { verb: sp.verb, thinking: !!sp.thinking, tool: !!sp.tool, since: this.spin ? this.spin.since : Date.now() - sp.seconds * 1000 } : null;
+      this.rev++; if (emit) this.hub.changed(this);
+    }
+    this.dialog = d;
+    if (sa && !hadSa) this.subagentSeq++;
+    this.subagentApproval = sa;
+    if (this.pending) {
+      if (d) { this.pending.seen = true; this.pending.goneAt = null; }
+      else if (this.pending.seen) {
+        this.pending.goneAt = this.pending.goneAt || Date.now();
+        if (Date.now() - this.pending.goneAt > 800) this.clearPending();
+        else setTimeout(() => this.screenDirty(), 900);
+      }
+    }
+    const dlgChanged = JSON.stringify(d) !== was;
+    const saChanged = JSON.stringify(sa) !== wasSa;
+    if (dlgChanged || saChanged) {
+      this.rev++;
+      if (emit) {
+        this.hub.changedNow(this);
+        if (hadDlg !== !!d || hadSa !== !!sa) this.hub.listChangedNow();
+      }
+      return true;
+    }
+    return false;
+  }
+
   screenDirty() {
     if (this.dlgT) return;
     this.dlgT = setTimeout(() => {
       this.dlgT = null;
-      const d = this.screen.dialog();
-      const was = JSON.stringify(this.dialog);
-      const sa = this.screen.subagentApproval ? this.screen.subagentApproval() : null;
-      const hadSa = !!this.subagentApproval;
-      const wasSa = JSON.stringify(this.subagentApproval);
-      const md = this.screen.mode();
-      if (md && md !== this.permissionMode) { this.permissionMode = md; this.rev++; this.hub.changed(this); }
-      const sp = this.screen.spinner();
-      const spKey = sp ? sp.verb + (sp.thinking ? '+' : '') + (sp.tool ? '!' : '') : '';
-      if (spKey !== (this.spinKey || '')) {
-        this.spinKey = spKey;
-        this.spin = sp ? { verb: sp.verb, thinking: !!sp.thinking, tool: !!sp.tool, since: this.spin ? this.spin.since : Date.now() - sp.seconds * 1000 } : null;
-        this.rev++; this.hub.changed(this);
-      }
-      this.dialog = d;
-      this.subagentApproval = sa;
-      if (this.pending) {
-        if (d) { this.pending.seen = true; this.pending.goneAt = null; }
-        else if (this.pending.seen) {
-          this.pending.goneAt = this.pending.goneAt || Date.now();
-          if (Date.now() - this.pending.goneAt > 800) this.clearPending();
-          else setTimeout(() => this.screenDirty(), 900);
-        }
-      }
-      if (JSON.stringify(d) !== was || JSON.stringify(sa) !== wasSa) {
-        this.rev++;
-        this.hub.changed(this);
-        if (hadSa !== !!sa) this.hub.listChanged();
-      }
-    }, 120);
+      this.refreshScreen(true);
+    }, 40);
   }
 
   write(data) {
@@ -867,22 +881,53 @@ class Session {
 
     if (choice === 'ctrl-k' || choice === 'alt-j') {
       this.key(choice);
-      if (p && choice === 'ctrl-k') { p.answered = Date.now(); this.rev++; }
-      setTimeout(() => this.screenDirty(), 180);
+      if (choice === 'ctrl-k') {
+        if (p) p.answered = Date.now();
+        this.subagentApproval = null;
+        this.rev++;
+        setTimeout(() => this.screenDirty(), 160);
+        setTimeout(() => this.screenDirty(), 480);
+      } else {
+        setTimeout(() => this.screenDirty(), 160);
+      }
       return;
     }
+    const liveDlg = this.screen ? this.screen.dialog() : this.dialog;
+    if (liveDlg) this.dialog = liveDlg;
     // Guard against typing bare 'y'/'n' into an open "> " prompt box when no real y/n confirmation
-    // dialog is on screen (e.g. stale statusLine or subagent approval that requires Ctrl+K instead).
+    // dialog is on screen. If a real numbered/cursor parent dialog or subagent banner IS on screen,
+    // translate 'y'/'n' to the matching action cleanly instead of dropping or typing 'y'.
     if (choice === 'y' || choice === 'n') {
       const liveSub = (this.screen && this.screen.subagentApproval) ? this.screen.subagentApproval() : this.subagentApproval;
       const box = this.screen ? this.screen.confirmBox() : null;
       const hasExplicitYN = !!(box && box.options && box.options.some(o => o.key === choice));
-      const hasDialogYN = !!(this.dialog && /\(y\/n\)|y\s+to\s+allow/i.test(this.dialog.footer || ''));
+      const hasDialogYN = !!(liveDlg && /\(y\/n\)|y\s+to\s+allow/i.test(liveDlg.footer || ''));
       if (!hasExplicitYN && !hasDialogYN) {
+        if (liveDlg && liveDlg.options && liveDlg.options.length) {
+          const isNeg = o => /^(no|deny|reject|cancel|dismiss)\b/i.test(o.label || '');
+          const picked = choice === 'y'
+            ? (liveDlg.options.find(o => !isNeg(o)) || liveDlg.options[0])
+            : liveDlg.options.find(isNeg);
+          if (picked) {
+            if (liveDlg.numbered) this.write(String(picked.n));
+            else await this.menu(picked.n);
+          } else {
+            this.key('esc');
+          }
+          if (text && p && p.kind === 'permission') { await sleep(700); await this.prompt(text); }
+          this.dialog = null;
+          if (p) p.answered = Date.now();
+          this.rev++;
+          setTimeout(() => this.screenDirty(), 180);
+          return;
+        }
         if (liveSub && choice === 'y') {
           this.key('ctrl-k');
-          setTimeout(() => this.screenDirty(), 180);
-          if (p) { p.answered = Date.now(); this.rev++; }
+          this.subagentApproval = null;
+          if (p) p.answered = Date.now();
+          this.rev++;
+          setTimeout(() => this.screenDirty(), 160);
+          setTimeout(() => this.screenDirty(), 480);
           return;
         }
         if (p) { p.answered = Date.now(); this.rev++; }
@@ -896,7 +941,10 @@ class Session {
       this.write(String(choice));
       if (text && p && p.kind === 'permission') { await sleep(700); await this.prompt(text); }
     }
-    if (p) { p.answered = Date.now(); this.rev++; }
+    this.dialog = null;
+    if (p) p.answered = Date.now();
+    this.rev++;
+    setTimeout(() => this.screenDirty(), 180);
   }
 
   page(target) {
@@ -1263,8 +1311,9 @@ class Session {
           others.push({ role: ba.role || ba.type || 'Subagent', tool: ba.tool, command: '', description: '' });
         }
 
+        const subHash = crypto.createHash('sha1').update(`${role}\0${tool}\0${command}`).digest('hex').slice(0, 10);
         return {
-          id: 'sub:' + tool + ':' + command.slice(0, 80),
+          id: `sub:${this.subagentSeq}:${tool}:${subHash}`,
           tool,
           toolKind,
           mode: this.permissionMode || 'default',
@@ -1566,9 +1615,22 @@ export class Hub extends EventEmitter {
     }, 120));
   }
 
+  changedNow(s) {
+    const key = s.logicalId;
+    const t = this.timers.get(key);
+    if (t) { clearTimeout(t); this.timers.delete(key); }
+    this.emit('view:' + s.logicalId, s);
+    this.emit('view:' + s.pid, s);
+  }
+
   listChanged() {
     if (this.listT) return;
     this.listT = setTimeout(() => { this.listT = null; this.emit('list'); }, 200);
+  }
+
+  listChangedNow() {
+    if (this.listT) { clearTimeout(this.listT); this.listT = null; }
+    this.emit('list');
   }
 
   // Newest first, by logical session start time (1 row per logical session)

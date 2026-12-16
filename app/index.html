@@ -3904,7 +3904,11 @@ function openCp(k, btn){
 /* =================== PERMISSION =================== */
 const VERD = { no_match:['NO MATCH','#FFB84A'], ask:['ASK','#FF2A2A'], pass:['PASS','#39FF88'], deny:['DENY','#FF2A2A'], allow:['ALLOW','#39FF88'] };
 function hexPts(cx, cy, r){ return Array.from({ length:6 }, (_, k) => { const a = Math.PI / 3 * k; return f1(cx + r * Math.cos(a)) + ',' + f1(cy + r * Math.sin(a) * 0.9); }).join(' '); }
-let permShown = null;
+let permShown = null, permBusy = false;
+$('#perm').addEventListener('click', e => {
+  const b = e.target.closest('.opt[data-k]');
+  if (b) answerPerm(b.dataset.k);
+});
 function renderPermission(){
   const pr = F && F.permissionRequest;
   if (!pr){ $('#perm').innerHTML = ''; permShown = null; return; }
@@ -3940,14 +3944,17 @@ function renderPermission(){
         : `<div class="why"><span class="w">Watch only.</span> Answer in the terminal: this session wasn't started with ${esc(curEngine().cliHint)}.</div>`}
       <div class="pft">${isSubBanner ? 'ctrl+k approves in place · alt+j opens subagent manager to inspect/deny · esc dismisses this panel' : (opts.length > 1 ? opts.filter(o => o.key !== 'esc').map(o => keyGlyph(o.key)).join(' · ') + ' answer · ' : '') + 'esc closes this panel, the terminal keeps asking'}</div>
     </div>`;
-  $$('#perm .opt').forEach(b => b.onclick = () => answerPerm(b.dataset.k));
 }
 async function answerPerm(k){
-  const b = $(`#perm .opt[data-k="${k}"]`); if (!b || b.classList.contains('chosen') || !needLink()) return;
-  const pr = F.permissionRequest;
+  if (permBusy || !needLink()) return;
+  const pr = F && F.permissionRequest;
+  const b = $(`#perm .opt[data-k="${k}"]`);
+  const optObj = pr && (pr.options || []).find(o => String(o.key) === String(k));
+  if (!b && !optObj) return;
   const isSubBanner = !!(pr && pr.subagent && pr.subagent.banner);
-  b.classList.add('chosen');
-  const label = b.lastElementChild.textContent;
+  permBusy = true;
+  if (b) b.classList.add('chosen');
+  const label = (b && b.lastElementChild && b.lastElementChild.textContent) || (optObj && optObj.label) || String(k);
   const no = /^(no|deny|reject|cancel|dismiss)\b/i.test(label) || k === 'esc' || k === 'n';
   const note = ($('#permNote') || {}).value || '';
   try {
@@ -3957,9 +3964,14 @@ async function answerPerm(k){
       await act('answer', { choice:/^\d+$/.test(k) ? +k : k, text:no ? note : '' });
     }
     if (pr) dismissed.add(pr.id);
+    permShown = null;
     setState(HOME);
     toast(k === 'ctrl-k' ? 'Approved subagent · Ctrl+K' : k === 'alt-j' ? 'Opened subagent manager · Alt+J' : (k === 'esc' && isSubBanner ? 'Dismissed · subagent still waiting' : 'Answered · ' + label));
-  } catch (e){ b.classList.remove('chosen'); toast(e.message); }
+  } catch (e){ toast(e.message); }
+  finally {
+    permBusy = false;
+    if (b) b.classList.remove('chosen');
+  }
 }
 
 /* =================== QUESTION =================== */
@@ -4775,7 +4787,7 @@ function setState(s, keepInput){
   document.body.dataset.state = s;
   const inp = $('#inp');
   if (s === 'palette'){ if (!keepInput && inp) inp.value = '/'; renderPalette(); if (inp){ inp.focus(); inp.setSelectionRange(inp.value.length, inp.value.length); } }
-  if (s === 'permission') showFig('map');
+  if (s === 'permission'){ showFig('map'); renderPermission(); $$('#perm .opt.chosen').forEach(b => b.classList.remove('chosen')); }
   else if (live && s === HOME && F) showFig(liveTarget());
   if (s === 'question'){ qSel = 0; renderQuestion(true); $('#figs').style.setProperty('--askH', ($('#ask').offsetHeight + 24) + 'px'); }
   if (s === 'menu') renderMenu(true);
@@ -6199,11 +6211,20 @@ function runPadAction(ev){
     case 'approve':
       if (state === 'permission' || (F && F.permissionRequest)){
         if (state !== 'permission') setState('permission');
+        else renderPermission();
+        const opts = (F && F.permissionRequest && F.permissionRequest.options) || [];
+        const isNo = o => /^(no|deny|reject|cancel|dismiss)\b/i.test(o.label || '') || o.key === 'esc' || o.key === 'n';
         const btn = $('#perm .opt[data-k="ctrl-k"]') || $('#perm .opt[data-k="1"]') || $('#perm .opt[data-k="y"]') || $('#perm .opt:not(.o3)');
-        if (btn && btn.dataset.k) answerPerm(btn.dataset.k);
-      } else if (state === 'question') submitQ();
-      else if (state === 'menu') submitMenu();
-      else toast('Nothing awaiting approval');
+        const pick = (btn && btn.dataset.k)
+          || ((opts.find(o => o.key === 'ctrl-k') || opts.find(o => String(o.key) === '1') || opts.find(o => o.key === 'y') || opts.find(o => !isNo(o)) || {}).key);
+        if (pick) answerPerm(String(pick));
+      } else if (state === 'question' || (F && F.question)) {
+        if (state !== 'question') setState('question');
+        submitQ();
+      } else if (state === 'menu' || (F && F.menu)) {
+        if (state !== 'menu') setState('menu');
+        submitMenu();
+      } else toast('Nothing awaiting approval');
       break;
     case 'approve_subagent':
       if (!needLink()) break;
@@ -6409,8 +6430,17 @@ function apply(v){
   const tr = !prev || v.from === 0 ? v.transcript : prev.transcript.slice(0, v.from).concat(v.transcript);
   F = v; F.transcript = tr; F._at = performance.now();
   derive();
-  // coalesce bursts of updates: at most ~4 renders a second
-  if (!renderT) renderT = setTimeout(() => { renderT = null; if (F) render(); }, firstState ? 0 : 250);
+  const urgent = firstState
+    || !!(v && v.permissionRequest) !== !!(prev && prev.permissionRequest)
+    || (v && v.permissionRequest && v.permissionRequest.id) !== (prev && prev.permissionRequest && prev.permissionRequest.id)
+    || !!(v && v.question) !== !!(prev && prev.question)
+    || !!(v && v.menu) !== !!(prev && prev.menu);
+  if (urgent){
+    if (renderT){ clearTimeout(renderT); renderT = null; }
+    if (F) render();
+  } else if (!renderT) {
+    renderT = setTimeout(() => { renderT = null; if (F) render(); }, 250);
+  }
 }
 let renderT = null, tlSig = '', tlAt = 0;
 function derive(){

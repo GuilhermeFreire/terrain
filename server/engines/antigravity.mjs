@@ -745,8 +745,10 @@ export const antigravityEngine = {
     if (!s.branch) { const b = getBranchAsync(s.cwd); if (b) s.branch = b; }
 
     // Surface tool confirmation / ask_question prompts via statusLine (enriched with transcript tool call + screen box)
+    const hadPending = !!(s.pending && !s.pending.answered);
     if (j.tool_confirmation_pending) {
       s.poll();
+      if (s.refreshScreen) s.refreshScreen(false);
       let liveTool = null;
       for (let i = s.events.length - 1; i >= Math.max(0, s.events.length - 20); i--) {
         const e = s.events[i];
@@ -781,6 +783,12 @@ export const antigravityEngine = {
       }
     } else if (s.pending && s.pending.defaultOptions) {
       s.clearPending();
+      if (s.refreshScreen) s.refreshScreen(false);
+    }
+    const hasPending = !!(s.pending && !s.pending.answered);
+    if (hadPending !== hasPending && s.hub) {
+      s.hub.changedNow(s);
+      s.hub.listChangedNow();
     }
 
     // Normalize Antigravity statusLine into Terrain's canonical status shape

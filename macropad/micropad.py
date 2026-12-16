@@ -427,15 +427,17 @@ class ViaDevice:
         if hue is not None and sat is not None:
             self.cmd([ID_CUSTOM_SET_VALUE, CH_RGBLIGHT, RGBLIGHT_COLOR, int(hue) & 0xFF, int(sat) & 0xFF], expect_reply=False)
 
-    def flash_terrain_layer(self, layer: int = 0) -> None:
-        """Flash canonical 1-to-1 physical control keycodes to Layer 0 so JSON configs hot-reload."""
-        for ctrl, (kind, loc, kc, _, _) in TERRAIN_HARDWARE_MAP.items():
-            if kind == "key":
-                r, c = loc
-                self.set_keycode(layer, r, c, kc)
-            elif kind == "enc":
-                enc, cw = loc
-                self.set_encoder(layer, enc, bool(cw), kc)
+    def flash_terrain_layers(self, layers: tuple[int, ...] | None = None) -> None:
+        """Flash canonical 1-to-1 physical control keycodes to all layers so JSON configs always work."""
+        target_layers = layers if layers is not None else tuple(range(self.get_layer_count()))
+        for layer in target_layers:
+            for ctrl, (kind, loc, kc, _, _) in TERRAIN_HARDWARE_MAP.items():
+                if kind == "key":
+                    r, c = loc
+                    self.set_keycode(layer, r, c, kc)
+                elif kind == "enc":
+                    enc, cw = loc
+                    self.set_encoder(layer, enc, bool(cw), kc)
 
     def export_state(self) -> dict[str, Any]:
         layers = self.get_layer_count()
@@ -785,8 +787,8 @@ def main() -> None:
                 STOCK_BACKUP_FILE.parent.mkdir(parents=True, exist_ok=True)
                 STOCK_BACKUP_FILE.write_text(json.dumps(dev.export_state(), indent=2) + "\n")
                 print(f"Backed up existing layout to {STOCK_BACKUP_FILE}")
-            dev.flash_terrain_layer(layer=0)
-            print("Flashed Layer 0 with canonical Terrain keycodes (K1-K12 + D1/D2).")
+            dev.flash_terrain_layers()
+            print("Flashed all 4 layers with canonical Terrain keycodes (K1-K12 + D1/D2).")
             print("From now on, layout changes hot-reload from macropad/configs/*.json with no reflashing!")
         elif args.action == "restore-stock":
             if not STOCK_BACKUP_FILE.exists():

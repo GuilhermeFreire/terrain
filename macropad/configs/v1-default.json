@@ -78,7 +78,10 @@
       "slot": 4,
       "label": "Focus pane 4"
     },
-    "K7": null,
+    "K7": {
+      "action": "approve",
+      "label": "Accept / Run"
+    },
     "K8": null,
     "K9": null,
     "K10": null,

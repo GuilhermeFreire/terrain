@@ -321,14 +321,15 @@ export function initPad(port, hub) {
     pushList();
   }
 
-  const cleanup = () => {
+  const cleanup = sig => {
     stopped = true;
     clearTimeout(restartTimer);
     if (child && !child.killed) {
       try { child.kill('SIGTERM'); } catch {}
     }
+    if (sig === 'SIGTERM' || sig === 'SIGINT') process.exit(0);
   };
-  process.once('exit', cleanup);
-  process.once('SIGTERM', cleanup);
-  process.once('SIGINT', cleanup);
+  process.once('exit', () => cleanup('exit'));
+  process.once('SIGTERM', () => cleanup('SIGTERM'));
+  process.once('SIGINT', () => cleanup('SIGINT'));
 }

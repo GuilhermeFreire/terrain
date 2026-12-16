@@ -14,13 +14,35 @@ export class Screen {
     this.rows = Math.max(5, rows); this.cols = Math.max(20, cols);
     this.grid = Array.from({ length: this.rows }, () => Array(this.cols).fill(' '));
     this.r = 0; this.c = 0; this.saved = [0, 0]; this.pending = '';
+    this.scrollTop = 0; this.scrollBot = this.rows - 1;
   }
 
   blank() { return Array(this.cols).fill(' '); }
 
+  scrollUp(n = 1, top = this.scrollTop, bot = this.scrollBot) {
+    const count = Math.min(Math.max(1, n), bot - top + 1);
+    for (let k = 0; k < count; k++) {
+      this.grid.splice(top, 1);
+      this.grid.splice(bot, 0, this.blank());
+    }
+  }
+
+  scrollDown(n = 1, top = this.scrollTop, bot = this.scrollBot) {
+    const count = Math.min(Math.max(1, n), bot - top + 1);
+    for (let k = 0; k < count; k++) {
+      this.grid.splice(bot, 1);
+      this.grid.splice(top, 0, this.blank());
+    }
+  }
+
   newline() {
-    if (this.r === this.rows - 1) { this.grid.shift(); this.grid.push(this.blank()); }
-    else this.r++;
+    if (this.r === this.scrollBot) this.scrollUp(1);
+    else if (this.r < this.rows - 1) this.r++;
+  }
+
+  reverseIndex() {
+    if (this.r === this.scrollTop) this.scrollDown(1);
+    else if (this.r > 0) this.r--;
   }
 
   write(text) {
@@ -40,12 +62,16 @@ export class Screen {
         if (s.length - i < 64 && !/[@-~\x07]/.test(s.slice(i + 2))) { this.pending = s.slice(i); return; }
         if (s[i + 1] === '7') this.saved = [this.r, this.c];
         else if (s[i + 1] === '8') [this.r, this.c] = this.saved;
+        else if (s[i + 1] === 'M') this.reverseIndex();
+        else if (s[i + 1] === 'D') this.newline();
+        else if (s[i + 1] === 'E') { this.c = 0; this.newline(); }
         i += 2;
         continue;
       }
       if (ch === '\r') this.c = 0;
       else if (ch === '\n') this.newline();
       else if (ch === '\b') this.c = Math.max(0, this.c - 1);
+      else if (ch === '\t') this.c = Math.min(this.cols - 1, ((this.c >> 3) + 1) << 3);
       else if (ch >= ' ') {
         if (this.c >= this.cols) { this.c = 0; this.newline(); }
         this.grid[this.r][this.c++] = ch;
@@ -67,8 +93,47 @@ export class Screen {
       case 'G': this.c = Math.min(this.cols - 1, n - 1); break;
       case 'd': this.r = Math.min(this.rows - 1, n - 1); break;
       case 'H': case 'f':
-        this.r = Math.min(this.rows - 1, (nums[0] || 1) - 1);
-        this.c = Math.min(this.cols - 1, (nums[1] || 1) - 1);
+        this.r = Math.max(0, Math.min(this.rows - 1, (nums[0] || 1) - 1));
+        this.c = Math.max(0, Math.min(this.cols - 1, (nums[1] || 1) - 1));
+        break;
+      case 'r': {
+        if (priv) break;
+        const t = Math.max(0, Math.min(this.rows - 1, (nums[0] || 1) - 1));
+        const b = Math.max(0, Math.min(this.rows - 1, (nums[1] || this.rows) - 1));
+        if (t < b) { this.scrollTop = t; this.scrollBot = b; }
+        else { this.scrollTop = 0; this.scrollBot = this.rows - 1; }
+        this.r = 0; this.c = 0;
+        break;
+      }
+      case 'S': if (!priv) this.scrollUp(n); break;
+      case 'T': if (!priv) this.scrollDown(n); break;
+      case 'L':
+        if (this.r >= this.scrollTop && this.r <= this.scrollBot) this.scrollDown(n, this.r, this.scrollBot);
+        break;
+      case 'M':
+        if (this.r >= this.scrollTop && this.r <= this.scrollBot) this.scrollUp(n, this.r, this.scrollBot);
+        break;
+      case 'P': {
+        const row = this.grid[this.r];
+        const del = Math.min(n, this.cols - this.c);
+        row.splice(this.c, del);
+        while (row.length < this.cols) row.push(' ');
+        break;
+      }
+      case '@': {
+        const row = this.grid[this.r];
+        const ins = Math.min(n, this.cols - this.c);
+        row.splice(this.c, 0, ...Array(ins).fill(' '));
+        row.length = this.cols;
+        break;
+      }
+      case 'X': {
+        const endC = Math.min(this.cols, this.c + n);
+        this.grid[this.r].fill(' ', this.c, endC);
+        break;
+      }
+      case 'Z':
+        for (let k = 0; k < n; k++) this.c = this.c > 0 ? Math.max(0, ((this.c - 1) >> 3) << 3) : 0;
         break;
       case 'J': {
         const mode = nums[0] || 0;
@@ -90,7 +155,10 @@ export class Screen {
         break;
       }
       case 'h': case 'l':
-        if (priv === '?' && nums.includes(1049)) { this.grid = Array.from({ length: this.rows }, () => this.blank()); this.r = this.c = 0; }
+        if (priv === '?' && nums.includes(1049)) {
+          this.grid = Array.from({ length: this.rows }, () => this.blank());
+          this.r = 0; this.c = 0; this.scrollTop = 0; this.scrollBot = this.rows - 1;
+        }
         break;
     }
   }

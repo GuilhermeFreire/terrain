@@ -867,6 +867,7 @@ class Session {
 
     if (choice === 'ctrl-k' || choice === 'alt-j') {
       this.key(choice);
+      if (p && choice === 'ctrl-k') { p.answered = Date.now(); this.rev++; }
       setTimeout(() => this.screenDirty(), 180);
       return;
     }

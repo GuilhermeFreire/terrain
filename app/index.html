@@ -5755,12 +5755,29 @@ function runPadAction(ev){
       break;
     }
     case 'approve':
-      if (state === 'permission'){
+      if (state === 'permission' || (F && F.permissionRequest)){
+        if (state !== 'permission') setState('permission');
         const btn = $('#perm .opt[data-k="ctrl-k"]') || $('#perm .opt[data-k="1"]') || $('#perm .opt[data-k="y"]') || $('#perm .opt:not(.o3)');
         if (btn && btn.dataset.k) answerPerm(btn.dataset.k);
       } else if (state === 'question') submitQ();
       else if (state === 'menu') submitMenu();
       else toast('Nothing awaiting approval');
+      break;
+    case 'approve_subagent':
+      if (!needLink()) break;
+      if (state === 'permission' && $('#perm .opt[data-k="ctrl-k"]')){
+        answerPerm('ctrl-k');
+      } else {
+        act('answer', { choice:'ctrl-k' })
+          .then(() => {
+            if (F && F.permissionRequest && F.permissionRequest.subagent){
+              dismissed.add(F.permissionRequest.id);
+              if (state === 'permission') setState(HOME);
+            }
+            toast('Approved subagent · Ctrl+K');
+          })
+          .catch(e => toast(e.message));
+      }
       break;
     case 'approve_always':
       if (state === 'permission' && $('#perm .opt[data-k="2"]')) answerPerm('2');
@@ -5826,6 +5843,7 @@ function padShortLabel(b){
     case 'cycle_mode': return 'MODE';
     case 'interrupt': return 'STOP';
     case 'approve': return 'APPROVE';
+    case 'approve_subagent': return 'SUB OK';
     case 'approve_always': return 'ALWAYS';
     case 'deny': return 'DENY';
     case 'swap_engine': return 'SWAP';

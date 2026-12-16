@@ -82,7 +82,10 @@
       "action": "approve",
       "label": "Accept / Run"
     },
-    "K8": null,
+    "K8": {
+      "action": "approve_subagent",
+      "label": "Accept subagent (Ctrl+K)"
+    },
     "K9": null,
     "K10": null,
     "K11": {

@@ -342,18 +342,33 @@ export class Screen {
     };
   }
 
+  // Locate the active "> ..." prompt input box near the bottom of the screen.
+  // Normally framed by top & bottom horizontal rules (────), EXCEPT when an inline subagent
+  // approval banner ("┃ ctrl+k approve · alt+j manage") sits immediately above it, in which
+  // case there is a blank line above "> " and only the bottom rule sits below it.
+  _findPromptBox(L) {
+    let end = L.length - 1;
+    while (end > 0 && !L[end].trim()) end--;
+    if (end < 1) return null;
+    const isRule = r => r >= 0 && r < L.length && /^\s*[─╌━═]{24,}/.test(L[r]);
+    for (let r = end; r >= Math.max(0, end - 28); r--) {
+      if (!/^\s*>\s*/.test(L[r])) continue;
+      const hasTop = isRule(r - 1);
+      let botRule = -1;
+      for (let b = r + 1; b <= Math.min(end, r + 8); b++) {
+        if (isRule(b)) { botRule = b; break; }
+      }
+      if (hasTop || botRule >= 0) {
+        return { promptRow: r, promptTopRule: hasTop ? r - 1 : -1, promptBotRule: botRule, end, isRule };
+      }
+    }
+    return null;
+  }
+
   // True when an interactive "> ..." prompt input box is currently visible near the bottom of the screen.
   // Used to prevent bare 'y'/'n' approval fallback keys from accidentally typing into the user's prompt.
   hasPromptBox() {
-    const L = this.lines();
-    let end = L.length - 1;
-    while (end > 0 && !L[end].trim()) end--;
-    if (end < 1) return false;
-    const isRule = r => r >= 0 && r < L.length && /^\s*[─╌━═]{10,}\s*$/.test(L[r]);
-    for (let r = end; r >= Math.max(0, end - 18); r--) {
-      if (/^\s*>\s*/.test(L[r]) && isRule(r - 1)) return true;
-    }
-    return false;
+    return !!this._findPromptBox(this.lines());
   }
 
   // Detect Antigravity CLI's inline subagent approval banner ("┃ self needs approval for Bash" /
@@ -361,29 +376,15 @@ export class Screen {
   // Anchored strictly to the prompt box geometry so assistant prose/tables quoting those strings never false-trigger.
   subagentApproval() {
     const L = this.lines();
-    let end = L.length - 1;
-    while (end > 0 && !L[end].trim()) end--;
-    if (end < 0 || !L[end].trim()) return null;
+    const pb = this._findPromptBox(L);
+    if (!pb) return null;
+    const { promptRow, promptTopRule, promptBotRule, end, isRule } = pb;
 
-    const isRule = r => r >= 0 && r < L.length && /^\s*[─╌━═]{10,}\s*$/.test(L[r]);
-
-    // Locate the active prompt box (top rule -> "> ..." -> bottom rule) near the bottom of the screen
-    let promptRow = -1, promptTopRule = -1, promptBotRule = -1;
-    for (let r = end; r >= Math.max(0, end - 18); r--) {
-      if (/^\s*>\s*/.test(L[r]) && isRule(r - 1)) {
-        promptRow = r;
-        promptTopRule = r - 1;
-        for (let b = r + 1; b <= Math.min(end, r + 8); b++) {
-          if (isRule(b)) { promptBotRule = b; break; }
-        }
-        break;
-      }
-    }
-    if (promptRow < 0) return null;
-
-    // 1) Inline approval banner must sit immediately above the prompt box's top rule as a standalone ┃ line
+    // 1) Inline approval banner sits immediately above the prompt box (above top rule if present,
+    //    or above "> " with up to 2 blank separator lines when the top rule is omitted)
+    const searchFrom = promptTopRule >= 0 ? promptTopRule - 1 : promptRow - 1;
     let hintRow = -1;
-    for (let r = promptTopRule - 1; r >= Math.max(0, promptTopRule - 2); r--) {
+    for (let r = searchFrom; r >= Math.max(0, searchFrom - 3); r--) {
       if (!L[r].trim()) continue;
       if (/^\s*[┃│]\s*ctrl\+k\s+approve(?:\s*[·•]\s*alt\+j\s+manage)?\s*$/i.test(L[r])) {
         hintRow = r;
@@ -398,7 +399,7 @@ export class Screen {
       for (let r = promptBotRule + 1; r <= end; r++) {
         const line = L[r].trim();
         if (!line || isRule(r) || /^◆\s*terrain\b/i.test(line)) continue;
-        const bm = line.match(/\bBlocked\s*[·•]\s*([A-Za-z0-9_.-]+)(?:\s*[·•]|$)/i);
+        const bm = line.match(/\bBlocked\s*[·•]\s*([A-Za-z0-9_.-]+)(?:\s|[·•]|$)/i);
         if (!bm) continue;
         const tool = bm[1].trim();
         let type = '', role = '';
@@ -441,7 +442,7 @@ export class Screen {
         // Strip box-drawing borders and trailing horizontal rule chrome
         t = t.replace(/^[┃│─━╌]+/, '').replace(/[─━╌]{4,}$/, '').trim();
         t = t.replace(/^\d{2,3}(?=[●a-zA-Z/])/, '').trim();
-        if (!t || /^[─━╌]{4,}$/.test(t) || /^\d{2,3}$/.test(t) || /^Mod$/i.test(t)) continue;
+        if (!t || /^[─━╌═]{16,}/.test(t) || /^[─━╌═]{4,}$/.test(t) || /^\d{2,3}$/.test(t) || /^Mod$/i.test(t)) continue;
         previewLines.push(t);
       }
     }

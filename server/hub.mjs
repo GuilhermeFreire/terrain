@@ -870,22 +870,22 @@ class Session {
       setTimeout(() => this.screenDirty(), 180);
       return;
     }
-    // Guard against typing bare 'y'/'n' into an open "> " prompt box when no real confirmation
+    // Guard against typing bare 'y'/'n' into an open "> " prompt box when no real y/n confirmation
     // dialog is on screen (e.g. stale statusLine or subagent approval that requires Ctrl+K instead).
     if (choice === 'y' || choice === 'n') {
+      const liveSub = (this.screen && this.screen.subagentApproval) ? this.screen.subagentApproval() : this.subagentApproval;
       const box = this.screen ? this.screen.confirmBox() : null;
       const hasExplicitYN = !!(box && box.options && box.options.some(o => o.key === choice));
-      if (!this.dialog && !hasExplicitYN) {
-        if (this.subagentApproval && choice === 'y') {
+      const hasDialogYN = !!(this.dialog && /\(y\/n\)|y\s+to\s+allow/i.test(this.dialog.footer || ''));
+      if (!hasExplicitYN && !hasDialogYN) {
+        if (liveSub && choice === 'y') {
           this.key('ctrl-k');
           setTimeout(() => this.screenDirty(), 180);
           if (p) { p.answered = Date.now(); this.rev++; }
           return;
         }
-        if (this.screen && this.screen.hasPromptBox()) {
-          if (p) { p.answered = Date.now(); this.rev++; }
-          throw new Error('No confirmation dialog active on screen (blocked stray "' + choice + '")');
-        }
+        if (p) { p.answered = Date.now(); this.rev++; }
+        throw new Error('No y/n confirmation dialog active on screen (blocked stray "' + choice + '")');
       }
     }
     if (this.dialog && !this.dialog.numbered && /^\d+$/.test(String(choice))) {
@@ -1181,7 +1181,8 @@ class Session {
       checkpoints: evs.filter(e => e.kind === 'user' && !e.slash).slice(-12).map(e => ({ ts: e.ts, at: e.at, label: clip(e.text.replace(/\s+/g, ' '), 60) })),
       permissionRequest: (() => {
         const box = this.screen ? this.screen.confirmBox() : null;
-        const hasParentOpts = !!(dlg && dlg.options && dlg.options.length) || !!(box && box.options && box.options.length);
+        const boxPermOpts = (box && box.options || []).filter(o => /^(allow|approve|yes|always|deny|reject|no|cancel|run)\b/i.test(o.label || ''));
+        const hasParentOpts = !!(dlg && dlg.options && dlg.options.length) || (!this.subagentApproval && boxPermOpts.length > 0);
         // When a subagent approval banner is visible and there's no parent dialog/confirmBox on screen,
         // prefer the subagent approval (Ctrl+K) over Antigravity's generic defaultOptions ('y'/'n') fallback.
         const useParent = !!(p && p.kind === 'permission' && (!this.subagentApproval || hasParentOpts));

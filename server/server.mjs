@@ -15,6 +15,9 @@ import { Hub } from './hub.mjs';
 import { detectEngineFromRequest, listPublicEngines } from './engines/index.mjs';
 import { fleetView, fleetReply } from './fleet.mjs';
 import { fleetBrain } from './brain.mjs';
+import {
+  initPad, padState, switchPadConfig, dispatchPadAction, onPadEvent, onPadState, updatePadSessions,
+} from './pad.mjs';
 
 const PORT = +(process.env.CUI_PORT || 7878);
 const ROOT = path.resolve(path.dirname(new URL(import.meta.url).pathname), '..');
@@ -31,6 +34,7 @@ const TYPES = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; ch
 const STATIC = { '/app/': path.join(ROOT, 'app'), '/fonts/': path.join(ROOT, 'app', 'fonts') };
 
 const hub = new Hub(PORT, TOKEN);
+initPad(PORT, hub);
 const tokenOk = t => typeof t === 'string' && t.length === TOKEN.length && crypto.timingSafeEqual(Buffer.from(t), Buffer.from(TOKEN));
 
 function send(res, code, body, type = 'application/json') {
@@ -101,6 +105,10 @@ function stream(req, res, url) {
   const sendList = () => out('list', hub.list());
   sendList();
   hub.on('list', sendList);
+  const sendPadState = v => out('pad_state', v || padState());
+  sendPadState(padState());
+  const offPadState = onPadState(sendPadState);
+  const offPadEvent = onPadEvent(ev => out('pad', ev));
   const key = url.searchParams.get('id') || url.searchParams.get('pid') || '';
   const initial = key ? hub.get(key) : null;
   const subKey = initial ? initial.logicalId : key;
@@ -120,10 +128,10 @@ function stream(req, res, url) {
     sent = ev.map(e => e.key + ':' + e.rev);
     out('state', view);
   };
-  if (initial) { hub.on('view:' + subKey, sendState); initial.poll(); sendState(); }
+  if (initial) { hub.on('view:' + subKey, sendState); initial.poll(); sendState(); updatePadSessions(null, initial.engine); }
   const ping = setInterval(() => res.write(': ping\n\n'), 20000);
   const tickT = initial ? setInterval(() => { const ss = hub.get(subKey); if (ss) hub.changed(ss); }, 5000) : null;
-  req.on('close', () => { clearInterval(ping); clearInterval(tickT); hub.off('list', sendList); if (subKey) hub.off('view:' + subKey, sendState); });
+  req.on('close', () => { clearInterval(ping); clearInterval(tickT); hub.off('list', sendList); offPadState(); offPadEvent(); if (subKey) hub.off('view:' + subKey, sendState); });
 }
 
 async function handler(req, res) {
@@ -139,6 +147,7 @@ async function handler(req, res) {
       if (p === '/api/probe') { if (!tokenOk(url.searchParams.get('t'))) return send(res, 401, 'token'); return send(res, 200, { up: await hub.probe(url.searchParams.get('url')) }); }
       if (p === '/api/fleet/brain') { if (!tokenOk(url.searchParams.get('t'))) return send(res, 401, 'token'); return send(res, 200, await fleetBrain()); }
       if (p === '/api/fleet') { if (!tokenOk(url.searchParams.get('t'))) return send(res, 401, 'token'); return send(res, 200, await fleetView(url.searchParams.get('fresh') === '1')); }
+      if (p === '/api/pad') { if (!tokenOk(url.searchParams.get('t'))) return send(res, 401, 'token'); return send(res, 200, padState()); }
       if (p === '/api/folders') { if (!tokenOk(url.searchParams.get('t'))) return send(res, 401, 'token'); return send(res, 200, hub.folders()); }
       if (p === '/api/sessions/closed') { if (!tokenOk(url.searchParams.get('t'))) return send(res, 401, 'token'); return send(res, 200, hub.closedSessions()); }
       if (p === '/api/engines') { if (!tokenOk(url.searchParams.get('t'))) return send(res, 401, 'token'); return send(res, 200, listPublicEngines()); }
@@ -182,6 +191,11 @@ async function handler(req, res) {
       return reply ? send(res, 200, reply) : send(res, 200, '', 'text/plain');
     }
 
+    if (p === '/api/pad/event') {
+      if (!tokenOk(req.headers['x-cui-token'])) return send(res, 401, { error: 'token' });
+      return send(res, 200, dispatchPadAction(await readBody(req)));
+    }
+
     // from the page: same origin + token
     if (!ORIGINS.has(req.headers.origin || '') || !tokenOk(req.headers['x-cui-token'])) return send(res, 403, { error: 'forbidden' });
     if (p === '/api/attach') {
@@ -191,6 +205,10 @@ async function handler(req, res) {
     }
     if (p === '/api/sessions/new') return send(res, 200, await hub.launch(await readBody(req)));
     if (p === '/api/fleet/reply') return send(res, 200, await fleetReply(await readBody(req)));
+    if (p === '/api/pad/config') {
+      const body = await readBody(req);
+      return send(res, 200, switchPadConfig(body && body.active));
+    }
     const m = p.match(/^\/api\/session\/([\w-]+)\/(prompt|key|answer|menu|html|file|end|swap|restart|mcp|tag|pop-queue)$/);
     if (!m) return send(res, 404, { error: 'not found' });
     const body = await readBody(req);

@@ -85,63 +85,78 @@ export function switchPadConfig(name) {
   return padState();
 }
 
-export function focusTerrainWindow(port = serverPort) {
-  if (process.platform !== 'darwin' || focusBusy) return;
-  focusBusy = true;
+let cachedBrowser = '';
+
+function buildBrowserFocusScript(browser, port) {
   const p = String(port);
-  // Check only already-running Chromium/Safari browsers so we never launch a closed app.
-  const script = `
-set target1 to "127.0.0.1:${p}"
-set target2 to "localhost:${p}"
-tell application "System Events"
-  set runningApps to name of every application process
+  const isSafari = browser === 'Safari';
+  const selectTab = isSafari ? 'set current tab of w to t' : 'set active tab index of w to idx';
+  return `
+tell application "${browser}"
+  repeat with w in windows
+    set idx to 0
+    repeat with t in tabs of w
+      set idx to idx + 1
+      set u to URL of t
+      if u contains "127.0.0.1:${p}" or u contains "localhost:${p}" then
+        ${selectTab}
+        set index of w to 1
+        set wName to name of w
+        activate
+        tell application "System Events"
+          tell process "${browser}"
+            set frontmost to true
+            try
+              perform action "AXRaise" of (first window whose name is wName)
+            end try
+          end tell
+        end tell
+        return "ok"
+      end if
+    end repeat
+  end repeat
 end tell
-
-repeat with browserName in {"Brave Browser", "Google Chrome", "Arc", "Dia", "Vivaldi", "Microsoft Edge"}
-  if runningApps contains (browserName as text) then
-    try
-      tell application (browserName as text)
-        repeat with w in windows
-          set idx to 0
-          repeat with t in tabs of w
-            set idx to idx + 1
-            set u to URL of t
-            if u contains target1 or u contains target2 then
-              set active tab index of w to idx
-              set index of w to 1
-              activate
-              return "ok:" & (browserName as text)
-            end if
-          end repeat
-        end repeat
-      end tell
-    end try
-  end if
-end repeat
-
-if runningApps contains "Safari" then
-  try
-    tell application "Safari"
-      repeat with w in windows
-        repeat with t in tabs of w
-          set u to URL of t
-          if u contains target1 or u contains target2 then
-            set current tab of w to t
-            set index of w to 1
-            activate
-            return "ok:Safari"
-          end if
-        end repeat
-      end repeat
-    end tell
-  end try
-end if
-
 return "not_found"
 `;
-  execFile('osascript', ['-e', script], { timeout: 2000 }, () => {
-    focusBusy = false;
+}
+
+function runOsa(script) {
+  return new Promise(resolve => {
+    execFile('osascript', ['-e', script], { timeout: 2500 }, (err, stdout, stderr) => {
+      if (err) {
+        if (stderr && stderr.trim()) console.error('[macropad] osascript:', stderr.trim());
+        resolve('');
+        return;
+      }
+      resolve((stdout || '').trim());
+    });
   });
+}
+
+export async function focusTerrainWindow(port = serverPort) {
+  if (process.platform !== 'darwin' || focusBusy) return;
+  focusBusy = true;
+  try {
+    // Fast path: try the browser where Terrain was last found
+    if (cachedBrowser) {
+      const res = await runOsa(buildBrowserFocusScript(cachedBrowser, port));
+      if (res === 'ok') return;
+      cachedBrowser = '';
+    }
+    const runningRaw = await runOsa('tell application "System Events" to get name of every application process');
+    const running = new Set(runningRaw.split(',').map(s => s.trim()).filter(Boolean));
+    const candidates = ['Brave Browser', 'Google Chrome', 'Arc', 'Dia', 'Vivaldi', 'Microsoft Edge', 'Safari'];
+    for (const browser of candidates) {
+      if (!running.has(browser)) continue;
+      const res = await runOsa(buildBrowserFocusScript(browser, port));
+      if (res === 'ok') {
+        cachedBrowser = browser;
+        return;
+      }
+    }
+  } finally {
+    focusBusy = false;
+  }
 }
 
 function sendToBridge(obj) {

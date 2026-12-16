@@ -114,6 +114,8 @@ code{font:500 12.5px var(--mono);color:var(--accent-soft);background:rgba(var(--
 .cur{display:inline-block;width:8px;height:15px;margin-left:2px;vertical-align:-2px;background:var(--green);box-shadow:0 0 8px var(--green)}
 .bt .cur{visibility:hidden}
 .ev.hl > .body,.ev.hl.tool,.ev.hl.unk{outline:1px solid var(--cream);outline-offset:2px}
+.ev.pad-focus{position:relative;outline:1.5px solid var(--cyan);outline-offset:2px;background:rgba(53,208,255,.085);box-shadow:inset 3px 0 0 var(--cyan)}
+#prompt.pad-pulse{border-color:var(--cyan);box-shadow:0 0 0 1px var(--cyan),0 0 18px rgba(53,208,255,.22) inset}
 
 .tool{border:1px solid rgba(151,160,177,.18);background:rgba(10,16,29,.66)}
 .tool .tr{display:flex;align-items:center;gap:8px;padding:5px 8px;cursor:pointer;min-width:0}
@@ -683,6 +685,8 @@ body[data-state=update] #upd{display:flex}
 .pbtn{font:700 10.5px/1 var(--cond);letter-spacing:.14em;color:var(--dim);border:1px solid var(--line2);padding:3px 6px;margin-left:5px;cursor:pointer}
 .pbtn:hover{color:var(--cream);border-color:var(--cream)}
 .pane.side .pbtn[data-pa=reply]{display:none}
+.pane > .ph[data-slot]::before{content:attr(data-slot);display:inline-flex;align-items:center;justify-content:center;width:15px;height:15px;margin-right:3px;flex:none;font:700 10px/1 var(--cond);letter-spacing:0;color:var(--dim);border:1px solid rgba(151,160,177,.35);background:rgba(4,8,16,.65)}
+.pane:not(.side) > .ph[data-slot]::before{color:#04060c;background:var(--accent);border-color:var(--accent)}
 .psweep{position:absolute;left:0;right:0;top:0;height:2px;z-index:8;pointer-events:none;background:var(--accent-bright);box-shadow:0 0 12px var(--accent)}
 .psweep::before{content:"";position:absolute;left:0;right:0;bottom:2px;height:90px;background:linear-gradient(transparent,rgba(var(--accent-rgb),.13))}
 #figs{container-type:size}
@@ -1634,7 +1638,11 @@ function renderSurf(){
   rc.textContent = text ? '≡ TEXT REPLIES' : '▣ FIGURES';
 }
 window.addEventListener('blur', () => { clearTimeout(surfT); surfT = setTimeout(() => { surface = 'terminal'; renderSurf(); }, 1200); });
-window.addEventListener('focus', () => { clearTimeout(surfT); if (surface !== 'console'){ surface = 'console'; renderSurf(); toast('Back in the console · replies use the stage again'); } });
+window.addEventListener('focus', () => {
+  clearTimeout(surfT);
+  if (surface !== 'console'){ surface = 'console'; renderSurf(); toast('Back in the console · replies use the stage again'); }
+  if (padPromptFocusUntil && Date.now() < padPromptFocusUntil){ padPromptFocusUntil = 0; padDoFocusPrompt(); }
+});
 
 /* =================== SESSIONS =================== */
 const SST = { starting:['STARTING','var(--cyan)','pulse'], awaiting_permission:['APPROVAL','var(--red)','blink'], running:['RUNNING','var(--green)','pulse'], idle:['IDLE','var(--dim2)',''], workflow:['WORKFLOW','var(--cyan)','pulse'], done:['DONE','var(--dim2)',''], ready:['READY','var(--green)',''] };
@@ -1916,6 +1924,7 @@ function renderFeed(){
   errPrimed = true;
   fedKeys = keys;
   markFig();
+  applyCommsPadFocus();
   toBottom();
 }
 // Scroll an element inside a single scroll container without ever bubbling scrollIntoView to html/body
@@ -2567,6 +2576,7 @@ async function sendPrompt(){
     sentHistory.set(k, arr);
   }
   try {
+    noteWorkedSession(SID || PID);
     await act('prompt', { text }); follow = true;
     stashPrompt();
     const { asst } = turnInfo(); if (asst) msgDismissed.add(asst.key);
@@ -4539,6 +4549,7 @@ function syncState(){
   else if (!want && (state === 'permission' || state === 'question' || state === 'menu')) setState(HOME);
 }
 document.addEventListener('keydown', e => {
+  if (handlePadKeydown(e)) return;
   const tag = (document.activeElement && document.activeElement.tagName) || '';
   const inInput = tag === 'INPUT' || tag === 'TEXTAREA';
   if ($('#tagPop').classList.contains('on')){ if (e.key === 'Escape'){ e.preventDefault(); closeTagPop(); return; } return; }
@@ -5085,16 +5096,24 @@ function layoutPanes(animate){
   const chipNow = {};
   for (const c of $$('#tray .tc')) chipNow[c.dataset.tc] = c.getBoundingClientRect();
   const { R, dock } = rectsFor(paneOrder, W, H0 - (trayList.length ? TRAY_H + GAP : 0));
-  const gone = el => { el.classList.add('off'); if (isDyn(el.dataset.pane) && !dOpen.has(el.dataset.pane)) el.remove(); };
+  const slots = visiblePaneSlots();
+  const gone = el => { el.classList.add('off'); const ph = el.querySelector(':scope > .ph'); if (ph) delete ph.dataset.slot; if (isDyn(el.dataset.pane) && !dOpen.has(el.dataset.pane)) el.remove(); };
   for (const el of els){
     const id = el.dataset.pane, r = R[id];
+    const ph = el.querySelector(':scope > .ph');
     if (r){
       el.getAnimations().forEach(a => a.cancel());
       el.classList.remove('off', 'closing', 'minimizing');
       place(el, r);
       el.classList.toggle('side', id !== paneOrder[0]);
+      if (ph){
+        const si = slots.indexOf(id);
+        if (si >= 0 && slots.length > 1) ph.dataset.slot = String(si + 1);
+        else delete ph.dataset.slot;
+      }
       continue;
     }
+    if (ph) delete ph.dataset.slot;
     if (!first[id]){ if (!el.classList.contains('closing') && !el.classList.contains('minimizing')) gone(el); continue; }
     if (!anim){ gone(el); continue; }
     const f = first[id], c = chipNow[id];
@@ -5407,6 +5426,8 @@ function connect(){
     renderSessions();
   });
   es.addEventListener('state', e => { document.body.classList.remove('offline'); apply(JSON.parse(e.data)); });
+  es.addEventListener('pad_state', e => { PAD_STATE = JSON.parse(e.data); });
+  es.addEventListener('pad', e => { runPadAction(JSON.parse(e.data)); });
   es.addEventListener('gone', () => { toast('That session ended'); SID = ''; PID = 0; connect(); });
   es.onerror = () => document.body.classList.add('offline');
 }
@@ -5422,7 +5443,9 @@ function selectSession(id){
   const match = SESSIONS.find(s => String(s.id) === sid || String(s.pid) === sid);
   PID = match ? match.pid : (+sid || 0);
   history.replaceState(null, '', '#s=' + encodeURIComponent(SID));
-  F = null; fedKeys = []; feedStart = null; lastMapSig = ''; firstState = true; permShown = null; qShown = null; mShown = null; queueSig = '';
+  F = null; fedKeys = []; feedStart = null; commsFocusIdx = -1; lastMapSig = ''; firstState = true; permShown = null; qShown = null; mShown = null; queueSig = '';
+  if (!padAlertHop && sid) noteWorkedSession(sid);
+  padAlertHop = false;
   terrainPinned = null; renderedTerrainId = null; lastTerrainDockSig = '';
   if ($('#terrainDock')) $('#terrainDock').innerHTML = '';
   $('#feed').innerHTML = '';
@@ -5433,6 +5456,277 @@ function selectSession(id){
   errSeen = new Set(); errPrimed = false;
   layoutPanes(false);
   connect();
+}
+/* =================== MACROPAD (Creator Micro) =================== */
+let PAD_STATE = null;
+let commsFocusIdx = -1;
+let padPromptFocusUntil = 0;
+let padAlertHop = false;
+let lastWorkedSid = '';
+try { lastWorkedSid = localStorage.getItem('terrain.lastWorkedSid') || ''; } catch (e){}
+
+function noteWorkedSession(id){
+  const sid = String(id || '');
+  if (!sid) return;
+  lastWorkedSid = sid;
+  try { localStorage.setItem('terrain.lastWorkedSid', sid); } catch (e){}
+}
+
+// Stable 1..4 ordering for the visible panes in the center deck so K3-K6 map consistently left-to-right
+function visiblePaneSlots(){
+  const fixedRank = { map:0, msg:1, prog:2, img:3 };
+  return paneOrder.slice().sort((a, b) => {
+    const ra = fixedRank[a] != null ? fixedRank[a] : 100 + dSeq0(a);
+    const rb = fixedRank[b] != null ? fixedRank[b] : 100 + dSeq0(b);
+    return ra - rb;
+  });
+}
+
+function padCommsIndices(){
+  const T = (F && F.transcript) || [];
+  const out = [];
+  for (let i = 0; i < T.length; i++){
+    if (T[i] && T[i].kind !== 'hook') out.push(i);
+  }
+  return out;
+}
+
+function applyCommsPadFocus(){
+  $$('#feed .ev.pad-focus').forEach(el => el.classList.remove('pad-focus'));
+  if (commsFocusIdx < 0) return;
+  const el = $(`#feed .ev[data-i="${commsFocusIdx}"]`);
+  if (el) el.classList.add('pad-focus');
+}
+
+function padCommsStep(delta){
+  const list = padCommsIndices();
+  if (!list.length){ toast('No messages yet'); return; }
+  let pos = list.indexOf(commsFocusIdx);
+  if (pos < 0){
+    pos = delta < 0 ? list.length - 1 : 0;
+  } else {
+    const next = pos + (delta > 0 ? 1 : -1);
+    if (next >= list.length){ padCommsLive(); return; }
+    pos = Math.max(0, next);
+  }
+  const idx = list[pos];
+  commsFocusIdx = idx;
+  follow = false;
+  if (feedStart != null && idx < feedStart){
+    feedStart = Math.max(0, idx - 15);
+    fedKeys = [];
+    $('#feed').innerHTML = '';
+    renderFeed();
+  } else {
+    applyCommsPadFocus();
+    const meta = $('#commsH .meta');
+    if (meta && meta.firstChild) meta.firstChild.textContent = meta.firstChild.textContent.replace('FOLLOWING ▾', 'SCROLLED UP');
+  }
+  const el = $(`#feed .ev[data-i="${idx}"]`);
+  if (el) scrollWithin($('#feed'), el, { block:'center', pad:20 });
+}
+
+function padCommsLive(){
+  commsFocusIdx = -1;
+  applyCommsPadFocus();
+  follow = true;
+  const feed = $('#feed');
+  if (feed) feed.scrollTo({ top:feed.scrollHeight, behavior:reduced ? 'auto' : 'smooth' });
+  if (F) renderFeed();
+}
+
+function padCommsActivate(){
+  const T = (F && F.transcript) || [];
+  if (!T.length) return;
+  let idx = commsFocusIdx;
+  if (idx < 0 || !T[idx]){
+    const list = padCommsIndices();
+    if (!list.length) return;
+    idx = list[list.length - 1];
+    commsFocusIdx = idx;
+    applyCommsPadFocus();
+  }
+  const ev = T[idx];
+  const row = $(`#feed .ev[data-i="${idx}"]`);
+  if (row) scrollWithin($('#feed'), row, { block:'center', pad:20 });
+  if (ev.kind === 'assistant'){
+    msgPinned = ev.key;
+    msgDismissed.delete(ev.key);
+    userFocus = 'msg';
+    updatePanes();
+  } else if (ev.kind === 'tool'){
+    if (row){
+      row.classList.toggle('open');
+      openState.set(ev.key, row.classList.contains('open'));
+    }
+    highlightEvent(idx);
+  } else if (ev.kind === 'thinking'){
+    if (row) row.classList.toggle('open');
+  } else {
+    highlightEvent(idx);
+    if (row){
+      const dp = row.querySelector('[data-dpane]');
+      const fc = row.querySelector('[data-fig]');
+      const fo = row.querySelector('[data-fopen]');
+      const ho = row.querySelector('[data-hopen]');
+      if (dp) restorePane(dp.dataset.dpane);
+      else if (fc) showFig(fc.dataset.fig, { user:true });
+      else if (fo) openFileLink(fo.dataset.fopen, fo.dataset.title);
+      else if (ho) openHtmlLink(ho.dataset.hopen, ho.dataset.title);
+    }
+  }
+  if (row && !reduced){
+    row.animate([{ opacity:.55 }, { opacity:1 }], { duration:220, easing:'ease-out' });
+  }
+}
+
+function padSessionStep(delta){
+  if (!SESSIONS.length){ toast('No live sessions'); return; }
+  const curIdx = SESSIONS.findIndex(isSelectedSess);
+  const nextIdx = curIdx < 0
+    ? 0
+    : (curIdx + (delta > 0 ? 1 : -1) + SESSIONS.length) % SESSIONS.length;
+  const target = SESSIONS[nextIdx];
+  if (target) selectSession(target.id || target.pid);
+}
+
+function padFocusPane(slot){
+  const slots = visiblePaneSlots();
+  const id = slots[slot - 1];
+  if (!id){ toast(`Pane ${slot} not open`); return; }
+  userFocus = id;
+  paneSeen.set(id, Date.now());
+  updatePanes();
+}
+
+function padJumpAlertOrLast(){
+  const waiting = SESSIONS.filter(s => s && s.status === 'awaiting_permission');
+  if (waiting.length){
+    const curW = waiting.findIndex(isSelectedSess);
+    const pick = curW >= 0 && waiting.length > 1 ? waiting[(curW + 1) % waiting.length] : waiting[0];
+    const sid = String(pick.id || pick.pid);
+    if (isSelectedSess(pick)){
+      if (F && F.permissionRequest) dismissed.delete(F.permissionRequest.id);
+      if (F && F.question) dismissed.delete(F.question.id);
+      syncState();
+      toast('Approval waiting in this session');
+    } else {
+      padAlertHop = true;
+      selectSession(sid);
+      toast(`Jumped to approval · ${pick.shortTag || pick.title || sid}`);
+    }
+    return;
+  }
+  const target = lastWorkedSid && SESSIONS.find(s => String(s.id || s.pid) === lastWorkedSid || String(s.pid) === lastWorkedSid);
+  if (target && !isSelectedSess(target)){
+    selectSession(target.id || target.pid);
+    toast(`Back to ${target.shortTag || target.title || 'last session'}`);
+  } else {
+    toast('No approvals waiting');
+  }
+}
+
+function padDoFocusPrompt(){
+  closeSwapPop();
+  closeTagPop();
+  if ($('#newS').classList.contains('on')) closeNew();
+  const inp = $('#inp');
+  if (!inp) return;
+  inp.focus();
+  const n = inp.value.length;
+  inp.setSelectionRange(n, n);
+  const pr = $('#prompt');
+  if (pr){
+    pr.classList.remove('pad-pulse');
+    void pr.offsetWidth;
+    pr.classList.add('pad-pulse');
+    setTimeout(() => pr.classList.remove('pad-pulse'), 650);
+  }
+}
+
+function padFocusPrompt(){
+  padPromptFocusUntil = Date.now() + 2500;
+  padDoFocusPrompt();
+  setTimeout(() => { if (padPromptFocusUntil && Date.now() < padPromptFocusUntil) padDoFocusPrompt(); }, 150);
+}
+
+function runPadAction(ev){
+  if (!ev || !ev.action) return;
+  switch (ev.action){
+    case 'comms_step': padCommsStep(ev.delta || 1); break;
+    case 'comms_activate': padCommsActivate(); break;
+    case 'comms_live': padCommsLive(); break;
+    case 'session_step': padSessionStep(ev.delta || 1); break;
+    case 'focus_pane': padFocusPane(+(ev.slot || 1)); break;
+    case 'jump_alert_or_last': padJumpAlertOrLast(); break;
+    case 'focus_prompt': padFocusPrompt(); break;
+    case 'new_session': openNew(); break;
+    case 'toggle_hive': setSessView(sessView === 'hive' ? 'list' : 'hive'); break;
+    case 'cycle_mode': cycleMode(); break;
+    case 'interrupt': interrupt(); break;
+    case 'open_palette': setState('palette'); break;
+    case 'jump_to_mine': jumpToMine(); break;
+    case 'toggle_explain': if (curFig !== 'map') showFig('map', { user:true }); setExplain(!explain); break;
+    case 'toggle_msg':
+      if (paneOrder.includes('msg') && paneOrder[0] === 'msg') closePane('msg');
+      else restorePane('msg');
+      break;
+    case 'minimize_pane':
+      if (paneOrder[0]) minimizePane(paneOrder[0]);
+      break;
+    case 'swap_engine': {
+      const btn = $('#topEng');
+      if (btn) toggleSwapPop(btn);
+      break;
+    }
+    case 'approve':
+      if (state === 'permission'){
+        if ($('#perm .opt[data-k="ctrl-k"]')) answerPerm('ctrl-k');
+        else if ($('#perm .opt[data-k="1"]')) answerPerm('1');
+        else if ($('#perm .opt[data-k="y"]')) answerPerm('y');
+      } else if (state === 'question') submitQ();
+      else if (state === 'menu') submitMenu();
+      break;
+    case 'approve_always':
+      if (state === 'permission' && $('#perm .opt[data-k="2"]')) answerPerm('2');
+      break;
+    case 'deny':
+      if (state === 'permission'){
+        if ($('#perm .opt[data-k="alt-j"]')) answerPerm('alt-j');
+        else if ($('#perm .opt[data-k="n"]')) answerPerm('n');
+        else answerPerm('esc');
+      } else if (state === 'menu') closeMenuTerminal();
+      else if (state === 'question'){ if (F && F.question) dismissed.add(F.question.id); setState(HOME); }
+      break;
+    case 'attach_file': {
+      const fi = $('#attachIn'); if (fi){ fi.value = ''; fi.click(); }
+      break;
+    }
+    case 'send_slash':
+      if (ev.command && needLink()) act('prompt', { text:String(ev.command) }).then(() => toast('Sent · ' + ev.command)).catch(e => toast(e.message));
+      break;
+    default: break;
+  }
+}
+
+// Browser-focused fallback: if HID bridge isn't seizing (e.g. before Input Monitoring permission),
+// decode the pad's canonical F13 / F16-F24 (+ Shift) keycodes directly through the active config.
+const PAD_KEY_TO_CONTROL = {
+  'F13:0':'K1',  'F16:0':'K2',  'F17:0':'K3',  'F18:0':'K4',  'F19:0':'K5',
+  'F20:0':'K6',  'F21:0':'K7',  'F22:0':'K8',  'F23:0':'K9',  'F24:0':'K10',
+  'F16:1':'K11', 'F17:1':'K12',
+  'F18:1':'D1_CCW', 'F19:1':'D1_CW', 'F20:1':'D1_CLICK',
+  'F21:1':'D2_CCW', 'F22:1':'D2_CW', 'F23:1':'D2_CLICK',
+};
+function handlePadKeydown(e){
+  if (e.metaKey || e.ctrlKey || e.altKey) return false;
+  const ctrl = PAD_KEY_TO_CONTROL[`${e.key}:${e.shiftKey ? 1 : 0}`];
+  if (!ctrl) return false;
+  e.preventDefault();
+  e.stopPropagation();
+  const b = PAD_STATE && PAD_STATE.config && PAD_STATE.config.bindings && PAD_STATE.config.bindings[ctrl];
+  if (b && b.action) runPadAction(Object.assign({ control:ctrl }, b));
+  return true;
 }
 function apply(v){
   const prev = F;

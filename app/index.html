@@ -2552,9 +2552,9 @@ function renderPrompt(){
       if (e.key === 'Tab' && !e.shiftKey){ e.preventDefault(); if (items[on] && items[on].dataset.n){ inp.value = items[on].dataset.n + ' '; setState(HOME, true); } return; }
       if (e.key === 'Enter' && !e.shiftKey){ e.preventDefault(); if (items[on] && items[on].dataset.n) inp.value = items[on].dataset.n; setState(HOME, true); sendPrompt(); return; }
     }
-    if (!e.shiftKey && !e.altKey && !e.ctrlKey && !e.metaKey && state !== 'palette'){
+    if (!e.shiftKey && !e.altKey && !e.ctrlKey && !e.metaKey && !e.isComposing && state !== 'palette'){
       const ss = inp.selectionStart, se = inp.selectionEnd;
-      if (e.key === 'ArrowUp' && ss === se && (!inp.value || !inp.value.slice(0, ss).includes('\n'))){
+      if (e.key === 'ArrowUp' && ss === se && isCaretAtVisualEdge(inp, ss, 'first')){
         if (!inp.value && histIdx < 0 && F && F.queued && F.queued.length && F.meta.wrapped){
           e.preventDefault(); popQueuedToPrompt(); return;
         }
@@ -2567,7 +2567,7 @@ function renderPrompt(){
           return;
         }
       }
-      if (e.key === 'ArrowDown' && histIdx >= 0 && ss === se && !inp.value.slice(se).includes('\n')){
+      if (e.key === 'ArrowDown' && histIdx >= 0 && ss === se && isCaretAtVisualEdge(inp, se, 'last')){
         const hist = promptHistory();
         e.preventDefault();
         if (histIdx + 1 < hist.length){ histIdx++; applyHistoryText(hist[histIdx]); }
@@ -2603,6 +2603,68 @@ const promptKey = () => F && F.meta ? (F.meta.logicalId || (F.meta.pid + '@' + F
 let promptDraftKey = null;
 const sentHistory = new Map();
 let histIdx = -1, histDraft = '', histNav = false, popQueueBusy = false;
+let inpMirror = null;
+function isCaretAtVisualEdge(ta, pos, edge){
+  const val = ta.value;
+  if (!val) return true;
+  if (edge === 'first'){
+    if (pos <= 0) return true;
+    if (val.slice(0, pos).includes('\n')) return false;
+  } else {
+    if (pos >= val.length) return true;
+    if (val.slice(pos).includes('\n')) return false;
+  }
+  if (!ta.clientWidth) return true;
+  if (!inpMirror){
+    inpMirror = document.createElement('div');
+    inpMirror.setAttribute('aria-hidden', 'true');
+    Object.assign(inpMirror.style, {
+      position:'fixed', top:'0', left:'-9999px', visibility:'hidden', pointerEvents:'none',
+      boxSizing:'border-box', whiteSpace:'pre-wrap', overflowWrap:'break-word', wordBreak:'normal',
+      border:'0', margin:'0', overflow:'hidden',
+    });
+    document.body.appendChild(inpMirror);
+  }
+  const cs = getComputedStyle(ta);
+  const st = inpMirror.style;
+  st.width = ta.clientWidth + 'px';
+  st.paddingTop = cs.paddingTop; st.paddingRight = cs.paddingRight;
+  st.paddingBottom = cs.paddingBottom; st.paddingLeft = cs.paddingLeft;
+  st.fontFamily = cs.fontFamily; st.fontSize = cs.fontSize; st.fontWeight = cs.fontWeight;
+  st.fontStyle = cs.fontStyle; st.fontVariant = cs.fontVariant;
+  st.fontFeatureSettings = cs.fontFeatureSettings; st.fontKerning = cs.fontKerning;
+  st.lineHeight = cs.lineHeight; st.letterSpacing = cs.letterSpacing; st.wordSpacing = cs.wordSpacing;
+  st.tabSize = cs.tabSize; st.textIndent = cs.textIndent; st.textTransform = cs.textTransform;
+  st.direction = cs.direction;
+  st.overflowWrap = cs.overflowWrap || 'break-word';
+  st.wordBreak = cs.wordBreak;
+  inpMirror.textContent = val;
+  const tn = inpMirror.firstChild;
+  const r = document.createRange();
+  const rectAt = idx => {
+    r.setStart(tn, idx); r.setEnd(tn, idx);
+    const rs = r.getClientRects();
+    if (rs.length && rs[rs.length - 1].height > 0) return rs[rs.length - 1];
+    // Fallback for engines (e.g. WebKit) where collapsed text ranges return empty rects
+    const len = val.length;
+    let a = idx, b = idx;
+    if (idx < len && val[idx] !== '\n'){
+      const cu = val.charCodeAt(idx);
+      b = Math.min(len, idx + (cu >= 0xD800 && cu <= 0xDBFF ? 2 : 1));
+    } else if (idx > 0){
+      const cu = val.charCodeAt(idx - 1);
+      a = Math.max(0, idx - (cu >= 0xDC00 && cu <= 0xDFFF ? 2 : 1));
+    }
+    r.setStart(tn, a); r.setEnd(tn, b);
+    const rs2 = r.getClientRects();
+    return rs2.length ? rs2[rs2.length - 1] : r.getBoundingClientRect();
+  };
+  const rp = rectAt(pos);
+  const ref = rectAt(edge === 'first' ? 0 : val.length);
+  inpMirror.textContent = '';
+  const lh = parseFloat(cs.lineHeight) || (parseFloat(cs.fontSize) * 1.2) || 18;
+  return edge === 'first' ? (rp.top - ref.top) < lh * 0.5 : (ref.top - rp.top) < lh * 0.5;
+}
 function promptHistory(){
   const out = [];
   const push = t => {

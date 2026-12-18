@@ -245,7 +245,7 @@ async function handler(req, res) {
       const body = await readBody(req);
       return send(res, 200, switchPadConfig(body && body.active));
     }
-    const m = p.match(/^\/api\/session\/([\w-]+)\/(prompt|key|answer|menu|html|file|end|swap|restart|mcp|tag|pop-queue)$/);
+    const m = p.match(/^\/api\/session\/([\w-]+)\/(prompt|key|answer|menu|html|file|end|swap|restart|mcp|tag|pop-queue|send-queue)$/);
     if (!m) return send(res, 404, { error: 'not found' });
     const body = await readBody(req);
     if (m[2] === 'swap') return send(res, 200, await hub.swap(m[1], body));
@@ -254,6 +254,7 @@ async function handler(req, res) {
     if (!s) return send(res, 404, { error: 'That session has ended.' });
     if (m[2] === 'prompt') await s.prompt(body.text);
     else if (m[2] === 'pop-queue') return send(res, 200, await s.popQueued());
+    else if (m[2] === 'send-queue') return send(res, 200, await s.sendQueuedNow(body || {}));
     else if (m[2] === 'key') s.key(body.key);
     else if (m[2] === 'menu') await s.menu(body.n);
     else if (m[2] === 'html') return send(res, 200, s.page(body.target));

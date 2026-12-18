@@ -343,6 +343,7 @@ class Session {
     this.subagentApproval = null;
     this.subagentSeq = 0;
     this.pending = null;
+    this._queueBusy = false;
     this.status = null;
     this.notice = null;
     this.consolePrompts = new Set();
@@ -773,7 +774,35 @@ class Session {
     this.conn.write(JSON.stringify({ write: data }) + '\n');
   }
 
-  async prompt(text) {
+  _isBusy() {
+    return this.reg.status === 'busy' || !!(this.engineSpin || this.spin);
+  }
+
+  async _clearInputBox(text) {
+    const lines = String(text || '').split('\n').length;
+    for (let i = 0; i < Math.min(lines + 2, 24); i++) {
+      this.write('\x05\x15');
+      if (i < lines) this.write('\x7f');
+      await sleep(25);
+    }
+  }
+
+  async _waitUntilIdle(timeoutMs = 1800) {
+    const start = Date.now();
+    const minWait = this.engine.capabilities.nativeQueue ? 350 : 280;
+    await sleep(minWait);
+    while (Date.now() - start < timeoutMs) {
+      this.refreshScreen(false);
+      const idle = this.engine.capabilities.nativeQueue
+        ? (!this.spin && !this.dialog && !this.pending)
+        : (this.reg.status !== 'busy' && !this.engineSpin && !this.spin && !this.dialog && !this.pending);
+      if (idle) break;
+      await sleep(60);
+    }
+    await sleep(140);
+  }
+
+  async prompt(text, { trackQueue = true, forceQueue = false, origin = 'console' } = {}) {
     text = String(text || '').replace(/\x1b/g, '').replace(/\r\n?/g, '\n');
     const trimmed = text.trim();
     if (!trimmed) return;
@@ -781,9 +810,9 @@ class Session {
     this.consoleTexts.add(trimmed);
     // Engines that don't emit native queue-operation records in their transcript (e.g. Antigravity)
     // still queue messages in memory while busy; surface them immediately in the console's queued tray.
-    const busy = this.reg.status === 'busy' || !!(this.engineSpin || this.spin);
-    if (!this.engine.capabilities.nativeQueue && busy && !trimmed.startsWith('/')) {
-      this.queue.push({ text, at: Date.now(), hidden: false, origin: 'console' });
+    const busy = forceQueue || this._isBusy();
+    if (trackQueue && !this.engine.capabilities.nativeQueue && busy && !trimmed.startsWith('/')) {
+      this.queue.push({ text, at: Date.now(), hidden: false, origin });
       this.rev++;
       this.hub.changed(this);
     }
@@ -799,31 +828,109 @@ class Session {
   }
 
   async popQueued() {
+    if (this._queueBusy) return { ok: false, busy: true, text: '' };
     const visible = this.queue.filter(q => !q.hidden);
     if (!visible.length) return { ok: true, text: '' };
-    let text = '';
-    if (this.engine.capabilities.nativeQueue) {
-      text = visible.map(q => q.text).join('\n');
-      this.queue = this.queue.filter(q => q.hidden);
-    } else {
-      const last = visible[visible.length - 1];
-      text = last.text;
-      const idx = this.queue.lastIndexOf(last);
-      if (idx >= 0) this.queue.splice(idx, 1);
-    }
-    this.rev++;
-    this.hub.changed(this);
-    if (this.conn) {
-      this.write(KEYS.up);
-      await sleep(140);
-      const lines = text.split('\n').length;
-      for (let i = 0; i < Math.min(lines + 2, 16); i++) {
-        this.write('\x05\x15');
-        if (i < lines) this.write('\x7f');
-        await sleep(25);
+    this._queueBusy = true;
+    try {
+      let text = '';
+      if (this.engine.capabilities.nativeQueue) {
+        text = visible.map(q => q.text).join('\n');
+        this.queue = this.queue.filter(q => q.hidden);
+      } else {
+        const last = visible[visible.length - 1];
+        text = last.text;
+        const idx = this.queue.lastIndexOf(last);
+        if (idx >= 0) this.queue.splice(idx, 1);
       }
+      this.rev++;
+      this.hub.changed(this);
+      if (this.conn) {
+        this.write(KEYS.up);
+        await sleep(140);
+        await this._clearInputBox(text);
+      }
+      return { ok: true, text };
+    } finally {
+      this._queueBusy = false;
     }
-    return { ok: true, text };
+  }
+
+  async sendQueuedNow({ index, at, text } = {}) {
+    if (!this.conn) throw new Error(`This session was not started with ${this.engine.cliHint}, so the console can only watch it.`);
+    if (this._queueBusy) return { ok: false, busy: true };
+    const visible = this.queue.filter(q => !q.hidden);
+    if (!visible.length) return { ok: true, sent: false };
+    let target = null;
+    if (at != null && text != null) {
+      target = visible.find(q => q.at === at && clip(q.text, 4000) === text);
+    }
+    if (!target && text != null) {
+      target = visible.find(q => q.text === text || clip(q.text, 4000) === text);
+    }
+    if (!target && Number.isInteger(index) && index >= 0 && index < visible.length) {
+      target = visible[index];
+    }
+    if (!target) return { ok: true, sent: false };
+
+    const remaining = visible.filter(q => q !== target);
+    const wasBusy = this._isBusy() || !!(this.pending || this.dialog);
+    this._queueBusy = true;
+    try {
+      this.queue = this.queue.filter(q => q.hidden);
+      this.rev++;
+      this.hub.changedNow(this);
+
+      // Dismiss any open permission/menu dialog so Up pops the input queue rather than navigating options
+      if (this.pending || this.dialog) {
+        this.write(KEYS.esc);
+        await sleep(200);
+        this.refreshScreen(false);
+      }
+
+      // Pop and clear the CLI's terminal queue before interrupting so Esc never duplicates or drops items
+      if (this.engine.capabilities.nativeQueue) {
+        this.write(KEYS.up);
+        await sleep(140);
+        await this._clearInputBox(visible.map(q => q.text).join('\n'));
+      } else {
+        for (let i = visible.length - 1; i >= 0; i--) {
+          this.write(KEYS.up);
+          await sleep(140);
+          await this._clearInputBox(visible[i].text);
+        }
+      }
+
+      const didInterrupt = wasBusy || this._isBusy() || !!(this.pending || this.dialog);
+      if (didInterrupt) {
+        this.write(KEYS.esc);
+        await this._waitUntilIdle(1800);
+      }
+
+      // Consume any popAll transcript record before sending the target and re-queuing remaining items
+      this.poll();
+
+      await this.prompt(target.text, { trackQueue: false });
+
+      if (remaining.length) {
+        const waitStart = Date.now();
+        await sleep(350);
+        while (Date.now() - waitStart < 900) {
+          this.refreshScreen(false);
+          if (this._isBusy()) break;
+          await sleep(60);
+        }
+        for (const rem of remaining) {
+          await this.prompt(rem.text, { forceQueue: !this.engine.capabilities.nativeQueue, origin: rem.origin || 'console' });
+          await sleep(120);
+        }
+      }
+
+      this.hub.changedNow(this);
+      return { ok: true, sent: true, interrupted: didInterrupt, text: target.text, remaining: remaining.length };
+    } finally {
+      this._queueBusy = false;
+    }
   }
 
   async answer({ choice, choices, text }) {

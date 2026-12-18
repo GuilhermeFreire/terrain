@@ -1372,6 +1372,9 @@ body[data-state=menu] #menu{display:block}
 .qm .unr{color:var(--orange)}
 .qm .unr i{font-style:normal}
 .qm .t{margin-left:auto;color:var(--dim2)}
+.qm .qsend{display:inline-flex;align-items:center;gap:4px;margin-left:6px;padding:2px 6px;border:1px solid rgba(255,138,31,.6);background:rgba(255,138,31,.12);color:var(--orange);font:700 9.5px/1 var(--cond);letter-spacing:.14em;text-transform:uppercase;flex:none;transition:background .14s,border-color .14s,color .14s}
+.qm .qsend:hover:not(:disabled){background:var(--orange);border-color:var(--orange);color:#120700}
+.qm .qsend:disabled,.qm .qsend.busy{opacity:.55;cursor:default}
 .org.mid{color:var(--orange)}
 
 /* ---------- multi-engine identity & hotswap ---------- */
@@ -2605,7 +2608,7 @@ function needLink(){ if (F && F.meta.wrapped) return true; toast(`Watch only · 
 const promptKey = () => F && F.meta ? (F.meta.logicalId || (F.meta.pid + '@' + F.meta.startedAt)) : null;
 let promptDraftKey = null;
 const sentHistory = new Map();
-let histIdx = -1, histDraft = '', histNav = false, popQueueBusy = false;
+let histIdx = -1, histDraft = '', histNav = false, popQueueBusy = false, sendQueueBusy = -1;
 let inpMirror = null;
 function isCaretAtVisualEdge(ta, pos, edge){
   const val = ta.value;
@@ -2691,7 +2694,7 @@ function applyHistoryText(text){
   stashPrompt();
 }
 async function popQueuedToPrompt(){
-  if (popQueueBusy || !needLink()) return;
+  if (popQueueBusy || sendQueueBusy >= 0 || !needLink()) return;
   popQueueBusy = true;
   try {
     const j = await act('pop-queue', {});
@@ -2704,6 +2707,29 @@ async function popQueuedToPrompt(){
     }
   } catch (e){ toast(e.message); }
   finally { popQueueBusy = false; }
+}
+async function sendQueuedNow(idx){
+  if (sendQueueBusy >= 0 || popQueueBusy || !needLink()) return;
+  const Q = (F && F.queued) || [], q = Q[idx];
+  if (!q) return;
+  sendQueueBusy = idx;
+  renderQueue();
+  try {
+    noteWorkedSession(SID || PID);
+    const j = await act('send-queue', { index:idx, at:q.at, text:q.text });
+    if (j && j.sent){
+      follow = true;
+      const { asst } = turnInfo(); if (asst) msgDismissed.add(asst.key);
+      msgPinned = null; userFocus = null; updatePanes();
+      toast(j.interrupted ? 'Interrupted · sent queued message now' : 'Sent queued message now');
+    } else {
+      toast('Queued message was already sent');
+    }
+  } catch (e){ toast(e.message); }
+  finally {
+    sendQueueBusy = -1;
+    renderQueue();
+  }
 }
 function stashPrompt(){
   const inp = $('#inp'); if (!inp || !promptDraftKey) return;
@@ -4043,11 +4069,17 @@ async function answerPerm(k){
 /* ---- messages sent while Claude works: they wait in its queue until it reads them ---- */
 let queueSig = '';
 function renderQueue(){
-  const Q = (F && F.queued) || [], sig = JSON.stringify(Q);
+  const Q = (F && F.queued) || [], wrapped = !!(F && F.meta && F.meta.wrapped);
+  const sig = JSON.stringify([Q, wrapped, sendQueueBusy]);
   if (sig === queueSig) return;
   queueSig = sig;
-  $('#queued').innerHTML = !Q.length ? '' : `<div class="qh2"><span class="jp">未読</span>QUEUED · ${Q.length}<em>${esc(curEngine().shortLabel)} READS ${Q.length > 1 ? 'THEM' : 'IT'} AT ITS NEXT STEP · ↑ TO EDIT</em></div>` + Q.map(q =>
-    `<div class="qm"><div class="ql"><span class="unr"><i class="blinkS">◌</i> NOT READ YET</span><span class="org ${esc(q.origin)}">${q.origin === 'console' ? '◉ CONSOLE' : '⌨ TERMINAL'}</span><span class="t">${esc(q.ts)}</span></div>${esc(q.text)}</div>`).join('');
+  $('#queued').innerHTML = !Q.length ? '' : `<div class="qh2"><span class="jp">未読</span>QUEUED · ${Q.length}<em>${esc(curEngine().shortLabel)} READS ${Q.length > 1 ? 'THEM' : 'IT'} AT ITS NEXT STEP${wrapped ? ' · ↑ TO EDIT' : ''}</em></div>` + Q.map((q, i) => {
+    const sending = sendQueueBusy === i, disabled = sendQueueBusy >= 0;
+    return `<div class="qm"><div class="ql"><span class="unr"><i class="blinkS">◌</i> NOT READ YET</span><span class="org ${esc(q.origin)}">${q.origin === 'console' ? '◉ CONSOLE' : '⌨ TERMINAL'}</span><span class="t">${esc(q.ts)}</span>${wrapped ? `<button class="qsend${sending ? ' busy' : ''}" data-qi="${i}"${disabled ? ' disabled' : ''} data-tip="Interrupt current turn and send this queued message immediately">${sending ? 'SENDING…' : '⚡ SEND NOW'}</button>` : ''}</div>${esc(q.text)}</div>`;
+  }).join('');
+  $$('#queued .qsend').forEach(b => {
+    b.onclick = () => sendQueuedNow(+b.dataset.qi);
+  });
 }
 
 /* ---- a menu on screen that no hook announces: folder trust, /model, /resume… ---- */

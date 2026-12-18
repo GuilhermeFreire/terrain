@@ -539,6 +539,8 @@ svg .pulseO{animation:none}
 .pad-k.dial .pk-id{color:var(--green)}
 .pad-k.dial .pk-sub{font:600 8px/1 var(--cond);letter-spacing:.08em;color:var(--dim);text-transform:uppercase;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:92%}
 .pad-k.hit{border-color:#fff;background:rgba(53,208,255,.28);box-shadow:0 0 10px rgba(53,208,255,.45);transform:scale(.94)}
+.pad-k.armed{border-color:var(--red);background:var(--red);color:#090204}
+.pad-k.armed .pk-id{color:rgba(9,2,4,.7)}
 .pad-sp{height:36px}
 .pad-leds{display:flex;align-items:center;justify-content:center;gap:5px;height:36px}
 .pad-leds i{width:5px;height:5px;border-radius:50%;background:rgba(151,160,177,.25);border:1px solid rgba(151,160,177,.35)}
@@ -1759,6 +1761,7 @@ function renderSessions(){
   const restartTip = 'Restart selected session & resume its conversation (reloads MCPs, hooks, and config)';
   const head = `<div class="ph">Sessions <span class="jp">会話</span><span class="meta">${SESSIONS.length} LIVE · ${SESSIONS.filter(s => s.wrapped).length} LINKED</span><span class="svt"><button data-sv="list" class="${hive ? '' : 'on'}" data-tip="List">≡</button><button data-sv="hive" class="${hive ? 'on' : ''}" data-tip="Hive: one cell per session">⬡</button></span><button class="nbtn" id="newBtn" data-tip="Start a new session in the background.\nClosing this window doesn't stop it.">+ NEW</button><button class="rbtn${restartBusy ? ' busy' : ''}" id="restartBtn" ${!curId || endBusy || restartBusy ? 'disabled' : ''} data-tip="${esc(restartTip)}"><span class="ri">⟲</span></button><button class="ebtn${headerArmed ? ' armed' : ''}" id="endBtn" ${!curId || endBusy || restartBusy ? 'disabled' : ''} data-tip="${esc(endTip)}">${endBusy ? '…' : headerArmed ? '⏻ CONFIRM' : '⏻ END'}</button></div>`;
   $('#sessions').classList.toggle('arming', !!armedEndId);
+  syncPadEndArmed();
   if (hive) return renderHive(head, nums, tip);
   sessSig = '';
   const rows = SESSIONS.map(s => {
@@ -4867,7 +4870,7 @@ document.addEventListener('keydown', e => {
   const inInput = tag === 'INPUT' || tag === 'TEXTAREA';
   if ($('#tagPop').classList.contains('on')){ if (e.key === 'Escape'){ e.preventDefault(); closeTagPop(); return; } return; }
   if ($('#swapPop').classList.contains('on')){ if (e.key === 'Escape'){ closeSwapPop(); return; } }
-  if (armedEndId && e.key === 'Escape'){ e.preventDefault(); disarmEnd(); return; }
+  if (armedEndId && !['Shift', 'Control', 'Alt', 'Meta', 'CapsLock'].includes(e.key)){ e.preventDefault(); disarmEnd(); toast('End session cancelled'); return; }
   if ($('#newS').classList.contains('on')){
     if (e.key === 'Escape') closeNew();
     else if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)){ e.preventDefault(); startNew(); }
@@ -6239,9 +6242,15 @@ function padFocusPrompt(){
 }
 
 function runPadAction(ev){
-  if (!ev || !ev.action) return;
+  if (!ev || (!ev.action && !ev.unmapped)) return;
   if (ev.control) flashPadControl(ev.control);
   if (Array.isArray(ev.held)) ev.held.forEach(h => flashPadControl(h));
+  if (armedEndId && ev.action !== 'end_session'){
+    disarmEnd();
+    toast('End session cancelled');
+    return;
+  }
+  if (!ev.action) return;
   switch (ev.action){
     case 'comms_step': padCommsStep(ev.delta || 1); break;
     case 'comms_activate': padCommsActivate(); break;
@@ -6252,6 +6261,13 @@ function runPadAction(ev){
     case 'jump_alert_or_last': padJumpAlertOrLast(); break;
     case 'focus_prompt': padFocusPrompt(); break;
     case 'new_session': openNew(); break;
+    case 'end_session': {
+      const target = SID || PID;
+      if (!target){ toast('No active session selected'); break; }
+      if (restartBusy) break;
+      endSession(target, 'header');
+      break;
+    }
     case 'toggle_hive': setSessView(sessView === 'hive' ? 'list' : 'hive'); break;
     case 'cycle_mode': cycleMode(); break;
     case 'interrupt': interrupt(); break;
@@ -6345,6 +6361,7 @@ function handlePadKeydown(e){
   if (PAD_STATE && PAD_STATE.hardware && PAD_STATE.hardware.kbdOpen) return true;
   const b = PAD_STATE && PAD_STATE.config && PAD_STATE.config.bindings && PAD_STATE.config.bindings[ctrl];
   if (b && b.action) runPadAction(Object.assign({ control:ctrl }, b));
+  else runPadAction({ control:ctrl, action:null, unmapped:true });
   return true;
 }
 
@@ -6362,6 +6379,7 @@ function padShortLabel(b){
     case 'session_step': return 'SESS';
     case 'toggle_hive': return 'HIVE';
     case 'new_session': return '+ NEW';
+    case 'end_session': return '⏻ END';
     case 'focus_pane': return 'PANE ' + (b.slot || '');
     case 'jump_alert_or_last': return 'ALERT';
     case 'focus_prompt': return 'CHAT BOX';
@@ -6408,9 +6426,10 @@ function padKeyHtml(id, b, combos){
     + (hasDialCombo ? `\nHold ${id} + ↺↻ D1: Scroll pane ${b.slot || ''}` : '')
     + (b.focusWindow ? '\nGlobal: brings Terrain window to focus' : '')
     + '\nClick to trigger';
-  return `<button class="pad-k${b.focusWindow ? ' glob' : ''}" data-pad-ctrl="${id}" data-pad-click="${id}" data-tip="${esc(tip)}">
+  const shortLb = padShortLabel(b);
+  return `<button class="pad-k${b.focusWindow ? ' glob' : ''}" data-pad-ctrl="${id}" data-pad-click="${id}" data-pad-action="${esc(b.action)}" data-pad-label="${esc(shortLb)}" data-tip="${esc(tip)}">
     <span class="pk-id">${id}</span>
-    <span class="pk-lb">${esc(padShortLabel(b))}</span>
+    <span class="pk-lb">${esc(shortLb)}</span>
   </button>`;
 }
 
@@ -6441,9 +6460,21 @@ function padPanelHtml(){
   return `<div class="pn pad-pn" id="padPanel"><div class="ph"><i class="pd-dot${hw.connected ? ' on' : ''}" data-tip="${esc(hwTip)}"></i>Macropad <span class="jp">鍵盤</span><span class="meta"><button class="pd-cfg" data-pad-cycle="1" data-tip="${esc(cfgTip)}">${esc(PAD_STATE.active || 'v1')}</button><button class="pd-tog" data-pad-tog="1" data-tip="${padPanelClosed ? 'Expand keypad map' : 'Collapse keypad map'}">${padPanelClosed ? '+' : '–'}</button></span></div>${body}</div>`;
 }
 
+function syncPadEndArmed(){
+  const curSess = SESSIONS.find(isSelectedSess) || null;
+  const curId = curSess ? String(curSess.id || curSess.pid) : String(SID || PID || '');
+  const armed = !!(armedEndId && armedEndSrc === 'header' && curId && String(armedEndId) === curId);
+  $$('#padPanel [data-pad-action="end_session"]').forEach(el => {
+    el.classList.toggle('armed', armed);
+    const lb = $('.pk-lb', el);
+    if (lb) lb.textContent = armed ? 'CONFIRM' : (el.dataset.padLabel || '⏻ END');
+  });
+}
+
 function renderPadPanel(){
   const slot = $('#padSlot');
   if (slot) slot.innerHTML = padPanelHtml();
+  syncPadEndArmed();
 }
 
 function flashPadControl(ctrl){
@@ -6632,7 +6663,9 @@ $('#sessions').addEventListener('dblclick', e => {
   openTagPop(cell.dataset.sid || cell.dataset.pid, cell);
 });
 document.addEventListener('click', e => {
-  if (armedEndId && !e.target.closest('#endBtn, .sx[data-end], [data-sv]')) disarmEnd();
+  const pk = e.target.closest('[data-pad-click]');
+  const isPadClick = !!(pk && pk.dataset.padClick);
+  if (armedEndId && !isPadClick && !e.target.closest('#endBtn, .sx[data-end], [data-sv]')) disarmEnd();
   const tp = $('#tagPop'); if (tp && tp.classList.contains('on') && !e.target.closest('#tagPop')) closeTagPop();
 }, true);
 window.addEventListener('resize', () => { if (armedEndId) drawEndTether(false); });

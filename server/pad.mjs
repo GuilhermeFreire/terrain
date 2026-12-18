@@ -221,6 +221,14 @@ export function dispatchPadControl(control, extra = {}) {
   }
   if (!binding) binding = bindings[control];
   if (!binding || !binding.action) {
+    const payload = Object.assign({}, extra, {
+      control,
+      action: null,
+      unmapped: true,
+      config: activeName,
+      ts: Date.now(),
+    });
+    bus.emit('event', payload);
     return { handled: false, control, held };
   }
   const payload = Object.assign({}, binding, extra, {

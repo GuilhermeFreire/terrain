@@ -216,19 +216,39 @@ export class Screen {
     const L = this.lines();
     let last = L.length - 1;
     while (last > 0 && !L[last]) last--;
+    // Skip trailing Terrain status line and any bottom subagent tray (──── / ● Agent(...) / ────)
+    // so a parent confirmation dialog sitting above running subagents still has its footer visible.
+    let effLast = last;
+    while (effLast > 0 && (!L[effLast].trim() || /^◆\s*terrain\b/i.test(L[effLast].trim()))) effLast--;
+    if (effLast > 2 && /^[─╌━═]{8,}$/.test(L[effLast].trim())) {
+      let r = effLast - 1;
+      let sawAgent = false;
+      while (r > 0 && r >= effLast - 10) {
+        const t = L[r].trim();
+        if (!t) { r--; continue; }
+        if (/^[─╌━═]{8,}$/.test(t)) {
+          if (sawAgent) effLast = r - 1;
+          break;
+        }
+        if (/^[●○◆▸]\s*Agent\(/i.test(t)) { sawAgent = true; r--; continue; }
+        break;
+      }
+      while (effLast > 0 && !L[effLast].trim()) effLast--;
+    }
+    const scanBottom = effLast > 0 ? effLast : last;
     // Collect footer region (last ~5 non-empty lines)
     const tailRows = [];
-    for (let i = last; i >= Math.max(0, last - 6) && tailRows.length < 5; i--) {
+    for (let i = scanBottom; i >= Math.max(0, scanBottom - 6) && tailRows.length < 5; i--) {
       const t = L[i].trim();
       if (t) tailRows.unshift({ row: i, text: t });
     }
     // Only consider lines at/below the last horizontal rule as footer hints so words like "confirming"
     // inside a multi-line user prompt box can never trigger dialog detection.
     let lastRuleRow = -1;
-    for (let i = last; i >= Math.max(0, last - 12); i--) {
+    for (let i = scanBottom; i >= Math.max(0, scanBottom - 12); i--) {
       if (/^[─╌━═]{8,}$/.test(L[i].trim())) { lastRuleRow = i; break; }
     }
-    const footerRows = lastRuleRow >= 0 && lastRuleRow < last
+    const footerRows = lastRuleRow >= 0 && lastRuleRow < scanBottom
       ? tailRows.filter(x => x.row > lastRuleRow)
       : tailRows;
     const footer = footerRows.map(x => x.text).join(' ');
@@ -238,7 +258,7 @@ export class Screen {
     if (!DIALOG_FOOTER_RE.test(footer)) return null;
 
     // Identify the footer start row so we don't parse footer text as options or body
-    let footRow = last;
+    let footRow = scanBottom;
     for (const r of footerRows) {
       if (/Keyboard:|Esc(?:ape)?\s*(?:to\s+cancel|:\s*cancel|\s+Exit|\s+Cancel)|Enter\s+to|enter\s+(?:Actions|Select|Confirm)|↑\/↓|←\/→|\? for shortcuts|◆\s*terrain/i.test(r.text)) {
         footRow = Math.min(footRow, r.row);
@@ -402,9 +422,14 @@ export class Screen {
     const bodyLines = raw.slice(0, optStart).filter(Boolean);
     const title = bodyLines.find(l => /\?$/.test(l) || /^(Run|Allow|Approve|Edit|Write|Read|Execute|Confirm|Permission|Sandbox)/i.test(l)) || bodyLines[0] || '';
     const cmdLine = bodyLines.find(l => /^\$\s+\S/.test(l)) || '';
+    let reqCmd = '';
+    if (!cmdLine) {
+      const reqIdx = bodyLines.findIndex(l => /^Requesting permission for:/i.test(l));
+      if (reqIdx >= 0 && reqIdx + 1 < bodyLines.length) reqCmd = bodyLines[reqIdx + 1].trim();
+    }
     return {
       title,
-      command: cmdLine ? cmdLine.replace(/^\$\s+/, '') : '',
+      command: cmdLine ? cmdLine.replace(/^\$\s+/, '') : reqCmd,
       text: bodyLines.join('\n').slice(0, 1200),
       options: opts,
     };

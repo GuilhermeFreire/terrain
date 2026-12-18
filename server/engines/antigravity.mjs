@@ -632,7 +632,19 @@ export const antigravityEngine = {
       s.notePrs(o.content);
       ev.rev++;
       s.mark(i);
-      if (s.pending && (s.pending.toolId === ev.id || s.pending.tool === ev.name)) s.clearPending();
+      if (s.pending) {
+        if (s.pending.toolId) {
+          if (s.pending.toolId === ev.id) s.clearPending();
+        } else if (s.pending.tool === ev.name) {
+          // Only clear generic tool-name match if no other running call of the same tool is still open
+          const stillOpen = (s._agyOpenTools || []).some(tid => {
+            const ti = s.toolIdx.get(tid);
+            const te = ti != null ? s.events[ti] : null;
+            return te && te.status === 'running' && te.name === ev.name;
+          });
+          if (!stillOpen) s.clearPending();
+        }
+      }
       const ag = s.agents.find(a => a.toolId === ev.id);
       if (ag) {
         const cidM = !isErr && ev.name === 'invoke_subagent' && String(o.content || '').match(/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})/i);
@@ -749,11 +761,29 @@ export const antigravityEngine = {
     if (j.tool_confirmation_pending) {
       s.poll();
       if (s.refreshScreen) s.refreshScreen(false);
-      let liveTool = null;
+      // Collect all running tools in the current turn (chronological order)
+      const runningTools = [];
       for (let i = s.events.length - 1; i >= Math.max(0, s.events.length - 20); i--) {
         const e = s.events[i];
         if (e.kind === 'user') break;
-        if (e.kind === 'tool' && e.status === 'running') { liveTool = e; break; }
+        if (e.kind === 'tool' && e.status === 'running') runningTools.unshift(e);
+      }
+      // Match against on-screen dialog text when multiple parallel tool calls are running
+      const scrText = String((s.dialog && s.dialog.text) || '').toLowerCase().replace(/\s+/g, ' ');
+      let liveTool = null;
+      if (runningTools.length > 1 && scrText) {
+        liveTool = runningTools.find(e => {
+          const inp = e.input || {};
+          const cand = String(inp.command || inp.CommandLine || inp.file_path || inp.Path || inp.TargetFile || '').toLowerCase().replace(/\s+/g, ' ').trim();
+          if (!cand) return false;
+          const firstLine = cand.split('\n')[0].slice(0, 48).trim();
+          return firstLine.length >= 6 && scrText.includes(firstLine);
+        }) || null;
+      }
+      if (!liveTool && runningTools.length) {
+        liveTool = runningTools.find(e => e.name === 'ask_question')
+          || runningTools.find(e => e._rawArgs && (e._rawArgs.BypassSandbox === true || e._rawArgs.BypassSandbox === 'true'))
+          || runningTools[0];
       }
       if (liveTool && liveTool.name === 'ask_question') {
         const qs = (liveTool._rawArgs && liveTool._rawArgs.questions) || (liveTool.input && liveTool.input.questions) || [];
@@ -763,23 +793,35 @@ export const antigravityEngine = {
             input: { questions: qs }, qIndex: 0, at: liveTool.at || Date.now(), seen: false,
           };
         }
-      } else if (!s.pending) {
-        s.pending = {
-          id: ++s.hub.seq,
-          kind: 'permission',
-          tool: liveTool ? liveTool.name : 'tool_confirmation',
-          toolKind: liveTool ? liveTool.toolKind : null,
-          input: liveTool ? Object.assign({}, liveTool.input) : {},
-          suggestions: [],
-          mode: s.permissionMode || 'default',
-          at: Date.now(),
-          seen: false,
-          defaultOptions: [{ key: 'y', label: 'Allow (y)' }, { key: 'n', label: 'Deny (n)' }],
-        };
-      } else if (s.pending.kind === 'permission' && liveTool && (s.pending.tool === 'tool_confirmation' || !Object.keys(s.pending.input || {}).length)) {
-        s.pending.tool = liveTool.name;
-        s.pending.toolKind = liveTool.toolKind;
-        s.pending.input = Object.assign({}, liveTool.input);
+      } else {
+        // Re-arm pending if the previous one was already answered and a SECOND command (or stuck dialog)
+        // is now waiting for confirmation.
+        const curDlgSig = s.dialog ? JSON.stringify([s.dialog.title, s.dialog.text, (s.dialog.options || []).map(o => o.label)]) : null;
+        const answeredStale = !!(s.pending && s.pending.answered && (
+          (liveTool && s.pending.toolId && liveTool.id !== s.pending.toolId)
+          || (curDlgSig && s.pending.answeredSig && curDlgSig !== s.pending.answeredSig)
+          || (Date.now() - s.pending.answered > 2000)
+        ));
+        if (!s.pending || answeredStale) {
+          s.pending = {
+            id: ++s.hub.seq,
+            kind: 'permission',
+            tool: liveTool ? liveTool.name : 'tool_confirmation',
+            toolId: liveTool ? liveTool.id : null,
+            toolKind: liveTool ? liveTool.toolKind : null,
+            input: liveTool ? Object.assign({}, liveTool.input) : {},
+            suggestions: [],
+            mode: s.permissionMode || 'default',
+            at: Date.now(),
+            seen: !!s.dialog,
+            defaultOptions: [{ key: 'y', label: 'Allow (y)' }, { key: 'n', label: 'Deny (n)' }],
+          };
+        } else if (s.pending.kind === 'permission' && !s.pending.answered && liveTool && (s.pending.tool === 'tool_confirmation' || !Object.keys(s.pending.input || {}).length || (s.pending.toolId && liveTool.id !== s.pending.toolId))) {
+          s.pending.tool = liveTool.name;
+          s.pending.toolId = liveTool.id;
+          s.pending.toolKind = liveTool.toolKind;
+          s.pending.input = Object.assign({}, liveTool.input);
+        }
       }
     } else if (s.pending && s.pending.defaultOptions) {
       s.clearPending();

@@ -2581,7 +2581,7 @@ function renderPrompt(){
         return;
       }
     }
-    if (e.key === 'Enter' && !e.shiftKey){ e.preventDefault(); sendPrompt(); return; }
+    if (e.key === 'Enter' && !e.shiftKey){ e.preventDefault(); e.stopPropagation(); sendPrompt(); return; }
     if (e.key === 'Escape' && !inp.value && state !== 'palette'){ e.preventDefault(); e.stopPropagation(); interrupt(); }
   });
 }
@@ -2749,6 +2749,19 @@ let promptT = null;
 async function sendPrompt(){
   const inp = $('#inp'), text = inp.value;
   if (!text.trim() || !needLink()) return;
+  // Don't send a prompt + Enter into an open modal dialog (approval, question, or menu):
+  // re-surface the dialog so it can be answered deliberately without swallowing the message.
+  const blockingPerm = F && F.permissionRequest && !(F.permissionRequest.subagent && F.permissionRequest.subagent.banner) ? F.permissionRequest : null;
+  const blockingQ = F && F.question ? F.question : null;
+  const blockingMenu = F && F.menu ? F.menu : null;
+  if (blockingPerm || blockingQ || blockingMenu){
+    if (blockingPerm) dismissed.delete(blockingPerm.id);
+    if (blockingQ) dismissed.delete(blockingQ.id);
+    if (blockingMenu) dismissed.delete(blockingMenu.id);
+    syncState();
+    toast('Answer or cancel the open dialog first — your message is kept in the box');
+    return;
+  }
   inp.value = '';
   histIdx = -1; histDraft = '';
   const k = promptKey();
@@ -2764,7 +2777,14 @@ async function sendPrompt(){
     stashPrompt();
     const { asst } = turnInfo(); if (asst) msgDismissed.add(asst.key);
     msgPinned = null; userFocus = null; updatePanes();
-  } catch (e){ inp.value = text; toast(e.message); }
+  } catch (e){
+    inp.value = text;
+    if (F && F.permissionRequest) dismissed.delete(F.permissionRequest.id);
+    if (F && F.question) dismissed.delete(F.question.id);
+    if (F && F.menu) dismissed.delete(F.menu.id);
+    syncState();
+    toast(e.message);
+  }
 }
 function interrupt(){ if (!needLink()) return; act('key', { key:'esc' }).then(() => toast('Esc sent · interrupting')).catch(e => toast(e.message)); }
 function cycleMode(){ if (!needLink()) return; act('key', { key:'shift-tab' }).then(() => toast('Shift+Tab sent · cycling permission mode')).catch(e => toast(e.message)); }
@@ -4937,6 +4957,7 @@ document.addEventListener('keydown', e => {
   if (state === 'question' && F.question){
     const ok = (F.question.options || []).length, multi = !!F.question.multiSelect;
     if (e.key === 'Escape'){ dismissed.add(F.question.id); setState(HOME); return; }
+    if (inInput && (!document.activeElement || document.activeElement.id !== 'qOther')) return;
     if (e.key === 'Enter'){ e.preventDefault(); submitQ(); return; }
     if (inInput) return;
     if (e.key === ' ' && multi && qSel < ok){ e.preventDefault(); if (qMulti.has(qSel)) qMulti.delete(qSel); else qMulti.add(qSel); renderQuestion(true); return; }

@@ -328,6 +328,23 @@ function dirTree(counts, keep) {
   return kids('', 1);
 }
 
+function dialogSig(d) {
+  if (!d) return null;
+  return JSON.stringify([d.title || '', d.text || '', (d.options || []).map(o => o.label || '')]);
+}
+
+function subagentSig(sa) {
+  if (!sa) return null;
+  return JSON.stringify([sa.agentLabel || '', sa.tool || '', sa.preview || '']);
+}
+
+function isPermissionDialog(d) {
+  if (!d || !Array.isArray(d.options) || !d.options.length) return false;
+  if (/(?:^|\n)\s*Requesting permission for:/i.test(d.text || '')) return true;
+  if (/^(?:Run this command|Run command|Allow|Approve|Execute|Confirm command|Permission|Sandbox)\b/i.test(d.title || '')) return true;
+  return d.options.some(o => /^Yes,\s*(?:run|allow|approve|and always allow)\b/i.test(o.label || ''));
+}
+
 // --- one live engine session bound to a logical session -------------------------------------------
 class Session {
   constructor(hub, reg, logicalId) {
@@ -342,6 +359,8 @@ class Session {
     this.dialog = null;
     this.subagentApproval = null;
     this.subagentSeq = 0;
+    this._subApproved = null;
+    this._permDlgAnswered = null;
     this.pending = null;
     this._queueBusy = false;
     this.status = null;
@@ -725,9 +744,23 @@ class Session {
     const d = this.screen.dialog();
     const hadDlg = !!this.dialog;
     const was = JSON.stringify(this.dialog);
-    const sa = this.screen.subagentApproval ? this.screen.subagentApproval() : null;
+    let sa = this.screen.subagentApproval ? this.screen.subagentApproval() : null;
     const hadSa = !!this.subagentApproval;
     const wasSa = JSON.stringify(this.subagentApproval);
+    const now = Date.now();
+    // Suppress stale-frame flash-back of a just-approved subagent banner while the CLI processes Ctrl+K,
+    // but immediately surface a DIFFERENT waiting subagent banner if one replaces it.
+    if (sa && this._subApproved) {
+      const elapsed = now - this._subApproved.at;
+      if (subagentSig(sa) === this._subApproved.sig && elapsed < 700) {
+        sa = null;
+        setTimeout(() => this.screenDirty(), Math.max(80, 720 - elapsed));
+      } else {
+        this._subApproved = null;
+      }
+    } else if (!sa) {
+      this._subApproved = null;
+    }
     const md = this.screen.mode();
     if (md && md !== this.permissionMode) { this.permissionMode = md; this.rev++; if (emit) this.hub.changed(this); }
     const sp = this.screen.spinner();
@@ -740,21 +773,50 @@ class Session {
     this.dialog = d;
     if (sa && !hadSa) this.subagentSeq++;
     this.subagentApproval = sa;
+    let pendingChanged = false;
+    const dSig = dialogSig(d);
+    if (this._permDlgAnswered) {
+      if (!d || (dSig !== this._permDlgAnswered.sig) || (now - this._permDlgAnswered.at > 2000)) {
+        this._permDlgAnswered = null;
+        pendingChanged = true;
+      } else {
+        setTimeout(() => this.screenDirty(), Math.max(120, 2050 - (now - this._permDlgAnswered.at)));
+      }
+    }
     if (this.pending) {
-      if (d) { this.pending.seen = true; this.pending.goneAt = null; }
-      else if (this.pending.seen) {
-        this.pending.goneAt = this.pending.goneAt || Date.now();
-        if (Date.now() - this.pending.goneAt > 800) this.clearPending();
+      if (d) {
+        if (this.pending.answered) {
+          // If a DIFFERENT dialog (e.g. Command #2) appeared on screen, or the dialog is still stuck >2s
+          // after answering, drop the stale answered pending so the active dialog surfaces as a fresh approval.
+          const sigChanged = !!(this.pending.answeredSig && dSig !== this.pending.answeredSig);
+          const timedOut = now - this.pending.answered > 2000;
+          if (sigChanged || timedOut) {
+            this.pending = null;
+            pendingChanged = true;
+          } else {
+            setTimeout(() => this.screenDirty(), Math.max(120, 2050 - (now - this.pending.answered)));
+          }
+        } else {
+          this.pending.seen = true;
+          this.pending.goneAt = null;
+        }
+      } else if (this.pending.answered) {
+        this.pending.goneAt = this.pending.goneAt || now;
+        if (now - this.pending.goneAt > 350) { this.clearPending(); pendingChanged = true; }
+        else setTimeout(() => this.screenDirty(), 400);
+      } else if (this.pending.seen) {
+        this.pending.goneAt = this.pending.goneAt || now;
+        if (now - this.pending.goneAt > 800) { this.clearPending(); pendingChanged = true; }
         else setTimeout(() => this.screenDirty(), 900);
       }
     }
     const dlgChanged = JSON.stringify(d) !== was;
     const saChanged = JSON.stringify(sa) !== wasSa;
-    if (dlgChanged || saChanged) {
+    if (dlgChanged || saChanged || pendingChanged) {
       this.rev++;
       if (emit) {
         this.hub.changedNow(this);
-        if (hadDlg !== !!d || hadSa !== !!sa) this.hub.listChangedNow();
+        if (hadDlg !== !!d || hadSa !== !!sa || pendingChanged) this.hub.listChangedNow();
       }
       return true;
     }
@@ -806,6 +868,18 @@ class Session {
     text = String(text || '').replace(/\x1b/g, '').replace(/\r\n?/g, '\n');
     const trimmed = text.trim();
     if (!trimmed) return;
+    // Never write a prompt + Enter into an open modal dialog (confirmation, question, or menu),
+    // which would swallow the message and let Enter silently confirm the first highlighted option.
+    // Inline subagent banners sit above an active "> " prompt box, so typing there is still allowed.
+    if (this.screen) this.refreshScreen(false);
+    const hasPromptBox = this.screen ? this.screen.hasPromptBox() : true;
+    const liveDlg = this.dialog;
+    const livePending = this.pending && !this.pending.answered ? this.pending : null;
+    if (liveDlg || (livePending && !this.subagentApproval && !hasPromptBox)) {
+      this.hub.changedNow(this);
+      this.hub.listChangedNow();
+      throw new Error('A confirmation or menu dialog is open in the terminal — answer or cancel it first so your message isn’t swallowed.');
+    }
     this.hub.noteInjection(this.pid, text);
     this.consoleTexts.add(trimmed);
     // Engines that don't emit native queue-operation records in their transcript (e.g. Antigravity)
@@ -989,7 +1063,9 @@ class Session {
     if (choice === 'ctrl-k' || choice === 'alt-j') {
       this.key(choice);
       if (choice === 'ctrl-k') {
-        if (p) p.answered = Date.now();
+        if (p) { p.answered = Date.now(); p.answeredSig = dialogSig(this.dialog); }
+        const curSa = this.subagentApproval || (this.screen && this.screen.subagentApproval ? this.screen.subagentApproval() : null);
+        this._subApproved = curSa ? { sig: subagentSig(curSa), at: Date.now() } : null;
         this.subagentApproval = null;
         this.rev++;
         setTimeout(() => this.screenDirty(), 160);
@@ -1001,6 +1077,12 @@ class Session {
     }
     const liveDlg = this.screen ? this.screen.dialog() : this.dialog;
     if (liveDlg) this.dialog = liveDlg;
+    const answeredSig = dialogSig(liveDlg);
+    const markAnswered = () => {
+      const now = Date.now();
+      if (p) { p.answered = now; p.answeredSig = answeredSig; }
+      else if (answeredSig) { this._permDlgAnswered = { sig: answeredSig, at: now }; }
+    };
     // Guard against typing bare 'y'/'n' into an open "> " prompt box when no real y/n confirmation
     // dialog is on screen. If a real numbered/cursor parent dialog or subagent banner IS on screen,
     // translate 'y'/'n' to the matching action cleanly instead of dropping or typing 'y'.
@@ -1023,21 +1105,23 @@ class Session {
           }
           if (text && p && p.kind === 'permission') { await sleep(700); await this.prompt(text); }
           this.dialog = null;
-          if (p) p.answered = Date.now();
+          markAnswered();
           this.rev++;
           setTimeout(() => this.screenDirty(), 180);
+          setTimeout(() => this.screenDirty(), 500);
           return;
         }
         if (liveSub && choice === 'y') {
           this.key('ctrl-k');
+          this._subApproved = { sig: subagentSig(liveSub), at: Date.now() };
           this.subagentApproval = null;
-          if (p) p.answered = Date.now();
+          markAnswered();
           this.rev++;
           setTimeout(() => this.screenDirty(), 160);
           setTimeout(() => this.screenDirty(), 480);
           return;
         }
-        if (p) { p.answered = Date.now(); this.rev++; }
+        if (p) { p.answered = Date.now(); p.answeredSig = answeredSig; this.rev++; }
         throw new Error('No y/n confirmation dialog active on screen (blocked stray "' + choice + '")');
       }
     }
@@ -1049,9 +1133,10 @@ class Session {
       if (text && p && p.kind === 'permission') { await sleep(700); await this.prompt(text); }
     }
     this.dialog = null;
-    if (p) p.answered = Date.now();
+    markAnswered();
     this.rev++;
     setTimeout(() => this.screenDirty(), 180);
+    setTimeout(() => this.screenDirty(), 500);
   }
 
   page(target) {
@@ -1287,6 +1372,12 @@ class Session {
     const now = Date.now();
     const p = this.pending && !this.pending.answered ? this.pending : null;
     const dlg = this.dialog;
+    const dlgS = dialogSig(dlg);
+    const dlgSuppressed = !!(dlgS && (
+      (this._permDlgAnswered && this._permDlgAnswered.sig === dlgS && now - this._permDlgAnswered.at < 2000)
+      || (this.pending && this.pending.answered && this.pending.answeredSig === dlgS && now - this.pending.answered < 2000)
+    ));
+    const permDlg = !p && dlg && isPermissionDialog(dlg) && !dlgSuppressed ? dlg : null;
     const remote = this.engine.remoteInfo(reg);
     const latestInstalled = this.engine.latestVersion();
     const evs = this.allEvents();
@@ -1341,35 +1432,52 @@ class Session {
         const hasParentOpts = !!(dlg && dlg.options && dlg.options.length) || (!this.subagentApproval && boxPermOpts.length > 0);
         // When a subagent approval banner is visible and there's no parent dialog/confirmBox on screen,
         // prefer the subagent approval (Ctrl+K) over Antigravity's generic defaultOptions ('y'/'n') fallback.
-        const useParent = !!(p && p.kind === 'permission' && (!this.subagentApproval || hasParentOpts));
+        const useParent = !!((p && p.kind === 'permission' && (!this.subagentApproval || hasParentOpts)) || permDlg);
         if (useParent) {
-          let tool = p.tool, toolKind = p.toolKind || this.engine.toolKind(p.tool), inp = p.input || {};
+          const activeP = (p && p.kind === 'permission') ? p : null;
+          let tool = activeP ? activeP.tool : 'tool_confirmation';
+          let toolKind = (activeP && activeP.toolKind) || this.engine.toolKind(tool);
+          let inp = (activeP && activeP.input) || {};
+          const screenText = (dlg && dlg.text) || (box && box.text) || '';
           if (tool === 'tool_confirmation' || !Object.keys(inp).length) {
+            const runningTools = [];
             for (let i = this.events.length - 1; i >= Math.max(0, this.events.length - 20); i--) {
               const e = this.events[i];
               if (e.kind === 'user') break;
-              if (e.kind === 'tool' && e.status === 'running') {
-                tool = e.name; toolKind = e.toolKind || this.engine.toolKind(e.name); inp = e.input || {}; break;
-              }
+              if (e.kind === 'tool' && e.status === 'running') runningTools.unshift(e);
+            }
+            const normScreen = screenText.toLowerCase().replace(/\s+/g, ' ');
+            let picked = null;
+            if (runningTools.length > 1 && normScreen) {
+              picked = runningTools.find(e => {
+                const ei = e.input || {};
+                const cand = String(ei.command || ei.CommandLine || ei.file_path || ei.Path || ei.TargetFile || '').toLowerCase().replace(/\s+/g, ' ').trim();
+                const head = cand.split('\n')[0].slice(0, 48).trim();
+                return head.length >= 6 && normScreen.includes(head);
+              }) || null;
+            }
+            if (!picked && runningTools.length) picked = runningTools[0];
+            if (picked) {
+              tool = picked.name; toolKind = picked.toolKind || this.engine.toolKind(picked.name); inp = picked.input || {};
             }
           }
           const cmd = inp.command || inp.CommandLine || inp.file_path || inp.Path || inp.TargetFile || inp.url || inp.pattern || inp.query
             || (box && box.command) || (dlg && dlg.title) || (box && box.title) || '';
           const dlgOpts = (dlg && dlg.options || []).map(o => ({ key: String(o.n), label: o.label, selected: o.selected }));
           const boxOpts = (box && box.options || []).map(o => ({ key: String(o.key || o.n), label: o.label, selected: o.selected }));
-          const options = dlgOpts.length ? dlgOpts : boxOpts.length ? boxOpts : (p.defaultOptions || []);
-          const screenText = (dlg && dlg.text) || (box && box.text) || '';
+          const options = dlgOpts.length ? dlgOpts : boxOpts.length ? boxOpts : ((activeP && activeP.defaultOptions) || []);
           const bypassSandbox = !!(inp.BypassSandbox || /outside.*sandbox|bypass.*sandbox/i.test(screenText));
+          const reqId = activeP ? activeP.id : ('dlg:' + crypto.createHash('sha1').update(dlgS || String(now)).digest('hex').slice(0, 10));
           return {
-            id: p.id, tool, toolKind, mode: p.mode, input: inp,
+            id: reqId, tool, toolKind, mode: (activeP && activeP.mode) || this.permissionMode || 'default', input: inp,
             command: cmd,
             description: inp.description || inp.toolSummary || '',
             title: (dlg && dlg.title) || (box && box.title) || '',
             text: screenText,
             bypassSandbox,
             options,
-            suggestions: p.suggestions,
-            subagent: p.subagent || null,
+            suggestions: (activeP && activeP.suggestions) || [],
+            subagent: (activeP && activeP.subagent) || null,
           };
         }
         if (!dlg && this.subagentApproval) {
@@ -1459,7 +1567,7 @@ class Session {
         const curQ = normQs[qIdx] || { question: '', header: 'Question', multiSelect: false, options: [] };
         return Object.assign({ id: p.id + ':' + qIdx, pendingId: p.id, activeIndex: qIdx, count: normQs.length, questions: normQs }, curQ);
       })() : null,
-      menu: !p && dlg ? { id: JSON.stringify([dlg.title, dlg.text, dlg.options.map(o => o.label)]), title: dlg.title, text: dlg.text, numbered: dlg.numbered, horizontal: !!dlg.horizontal, footer: dlg.footer || '', options: dlg.options } : null,
+      menu: !p && dlg && !isPermissionDialog(dlg) && !dlgSuppressed ? { id: JSON.stringify([dlg.title, dlg.text, dlg.options.map(o => o.label)]), title: dlg.title, text: dlg.text, numbered: dlg.numbered, horizontal: !!dlg.horizontal, footer: dlg.footer || '', options: dlg.options } : null,
       queued: this.queue.filter(q => !q.hidden).map(q => ({ text: clip(q.text, 4000), at: q.at, ts: hms(q.at), origin: q.origin })),
       spinner: this.engineSpin !== undefined
         ? (this.engineSpin ? (this.spin ? Object.assign({}, this.spin, { since: this.engineSpin.since }) : this.engineSpin) : null)
@@ -1546,7 +1654,7 @@ class Session {
       shortTag,
       customTag: !!customTag,
       repo: path.basename(this.cwd || ''),
-      status: (this.pending && !this.pending.answered) || this.subagentApproval ? 'awaiting_permission' : this.reg.provisional ? (this.dialog ? 'awaiting_permission' : 'starting') : (this.reg.status === 'busy' ? 'running' : 'idle'),
+      status: (this.pending && !this.pending.answered) || this.subagentApproval || (this.dialog && isPermissionDialog(this.dialog) && !(this._permDlgAnswered && this._permDlgAnswered.sig === dialogSig(this.dialog) && Date.now() - this._permDlgAnswered.at < 2000) && !(this.pending && this.pending.answered && this.pending.answeredSig === dialogSig(this.dialog) && Date.now() - this.pending.answered < 2000)) ? 'awaiting_permission' : this.reg.provisional ? (this.dialog ? 'awaiting_permission' : 'starting') : (this.reg.status === 'busy' ? 'running' : 'idle'),
       wrapped: !!this.conn,
       lastMs: this.lastMs || this.reg.updatedAt || 0,
       startedAt: (logical && logical.startedAt) || this.reg.startedAt || 0,

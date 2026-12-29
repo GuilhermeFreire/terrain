@@ -115,6 +115,9 @@ code{font:500 12.5px var(--mono);color:var(--accent-soft);background:rgba(var(--
 .bt .cur{visibility:hidden}
 .ev.hl > .body,.ev.hl.tool,.ev.hl.unk{outline:1px solid var(--cream);outline-offset:2px}
 .ev.pad-focus{position:relative;outline:1.5px solid var(--cyan);outline-offset:2px;background:rgba(53,208,255,.085);box-shadow:inset 3px 0 0 var(--cyan)}
+.pane.pad-nav-focus{border-color:var(--cyan)!important;box-shadow:0 0 0 1.5px var(--cyan),0 0 18px rgba(53,208,255,.28)!important;z-index:4}
+.pane.pad-nav-focus > .ph{background:linear-gradient(90deg,rgba(53,208,255,.22),rgba(53,208,255,.04))}
+#tray .tc.pad-nav-focus{border-color:var(--cyan)!important;background:rgba(53,208,255,.2)!important;color:#fff;box-shadow:0 0 0 1.5px var(--cyan),0 0 12px rgba(53,208,255,.35)!important}
 #prompt.pad-pulse{border-color:var(--cyan);box-shadow:0 0 0 1px var(--cyan),0 0 18px rgba(53,208,255,.22) inset}
 
 .tool{border:1px solid rgba(151,160,177,.18);background:rgba(10,16,29,.66)}
@@ -538,6 +541,11 @@ svg .pulseO{animation:none}
 .pad-k.dial{border-radius:999px;border-color:rgba(var(--accent-rgb),.5);background:radial-gradient(circle at 50% 35%,rgba(var(--accent-rgb),.12),rgba(8,14,25,.92) 72%)}
 .pad-k.dial .pk-id{color:var(--green)}
 .pad-k.dial .pk-sub{font:600 8px/1 var(--cond);letter-spacing:.08em;color:var(--dim);text-transform:uppercase;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:92%}
+.pad-k.joy{border-radius:999px;border-color:rgba(53,208,255,.52);background:radial-gradient(circle at 50% 40%,rgba(53,208,255,.16),rgba(8,14,25,.92) 72%)}
+.pad-k.joy .pk-id{color:var(--cyan)}
+.pad-k.joy .pk-sub{font:600 7.5px/1 var(--cond);letter-spacing:.06em;color:var(--dim);text-transform:uppercase;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:92%}
+.pad-k.frosted{border-color:rgba(230,238,250,.48);background:linear-gradient(180deg,rgba(230,238,250,.14),rgba(160,175,200,.06))}
+.pad-k.frosted.empty{opacity:.68;border-style:solid;border-color:rgba(230,238,250,.32)}
 .pad-k.hit{border-color:#fff;background:rgba(53,208,255,.28);box-shadow:0 0 10px rgba(53,208,255,.45);transform:scale(.94)}
 .pad-k.armed{border-color:var(--red);background:var(--red);color:#090204}
 .pad-k.armed .pk-id{color:rgba(9,2,4,.7)}
@@ -5704,6 +5712,7 @@ function layoutPanes(animate){
   }
   if (trayList.length && !trayWas){ const k = $('#tray .tyk'); if (k) k.animate([{ opacity:0, transform:'translateY(6px)' }, { opacity:1, transform:'none' }], { duration:300, delay:200, fill:'backwards' }); }
   dock && D.animate([{ opacity:0 }, { opacity:1 }], { duration:300, delay:320, fill:'backwards' });
+  applyPadNavFocus();
 }
 // a scan line passes down a pane when it opens or its content changes
 function sweep(el, delay){
@@ -5997,6 +6006,7 @@ function initPanes(){
 }
 function resetPanes(){
   paneOrder = ['map']; trayList = []; userFocus = null; msgKey = null; msgSig = ''; msgPinned = null; lastUserKey = undefined; lastBusy = null;
+  if (typeof padNav !== 'undefined'){ padNav.zone = 'comms'; padNav.paneId = null; padNav.trayId = null; padNav.lastSideIdx = 0; }
   msgDismissed.clear(); msgAutoFocused.clear(); imgClosedAt = 0; imgSel = null; imgSig = ''; imgNewest = null;
   TBL.clear(); HTM.clear(); FIL.clear(); dOpen.clear(); scanned.clear(); paneSeen.clear(); userMin.clear(); tSort.clear(); hInfo.clear(); hProbe.clear(); fInfo.clear();
   progOpen = false; progShape = ''; progRows = 0; progKeys.clear(); PGT.clear();
@@ -6085,11 +6095,215 @@ function padCommsIndices(){
   return out;
 }
 
+const padNav = { zone: 'comms', paneId: null, trayId: null, lastSideIdx: 0 };
+
 function applyCommsPadFocus(){
   $$('#feed .ev.pad-focus').forEach(el => el.classList.remove('pad-focus'));
-  if (commsFocusIdx < 0) return;
+  if (padNav.zone !== 'comms' || commsFocusIdx < 0) return;
   const el = $(`#feed .ev[data-i="${commsFocusIdx}"]`);
   if (el) el.classList.add('pad-focus');
+}
+
+function applyPadNavFocus(){
+  $$('.pane.pad-nav-focus, #tray .tc.pad-nav-focus').forEach(el => el.classList.remove('pad-nav-focus'));
+  if (padNav.zone === 'comms'){
+    applyCommsPadFocus();
+    return;
+  }
+  $$('#feed .ev.pad-focus').forEach(el => el.classList.remove('pad-focus'));
+  if (padNav.zone === 'main'){
+    const id = paneOrder[0];
+    if (!id){ padNav.zone = 'comms'; applyCommsPadFocus(); return; }
+    padNav.paneId = id;
+    const el = paneEl(id);
+    if (el) el.classList.add('pad-nav-focus');
+    return;
+  }
+  if (padNav.zone === 'side'){
+    const side = paneOrder.slice(1);
+    if (!side.length){
+      padNav.zone = paneOrder.length ? 'main' : 'comms';
+      padNav.paneId = paneOrder[0] || null;
+      applyPadNavFocus();
+      return;
+    }
+    if (!side.includes(padNav.paneId)) padNav.paneId = side[Math.min(padNav.lastSideIdx, side.length - 1)];
+    padNav.lastSideIdx = Math.max(0, side.indexOf(padNav.paneId));
+    const el = paneEl(padNav.paneId);
+    if (el) el.classList.add('pad-nav-focus');
+    return;
+  }
+  if (padNav.zone === 'tray'){
+    if (!trayList.length){
+      padNav.zone = paneOrder.length ? 'main' : 'comms';
+      padNav.paneId = paneOrder[0] || null;
+      padNav.trayId = null;
+      applyPadNavFocus();
+      return;
+    }
+    if (!trayList.includes(padNav.trayId)) padNav.trayId = trayList[0];
+    const chip = $$('#tray .tc').find(c => c.dataset.tc === padNav.trayId);
+    if (chip){
+      chip.classList.add('pad-nav-focus');
+      try { chip.scrollIntoView({ block:'nearest', inline:'nearest' }); } catch (e){}
+    }
+  }
+}
+
+function padNavMove(dir){
+  if (padNav.zone === 'comms'){
+    if (dir === 'up'){ padCommsStep(-1); return; }
+    if (dir === 'down'){ padCommsStep(1); return; }
+    if (dir === 'right'){
+      if (paneOrder.length){
+        padNav.zone = 'main';
+        padNav.paneId = paneOrder[0];
+        padNav.trayId = null;
+      } else if (trayList.length){
+        padNav.zone = 'tray';
+        padNav.trayId = trayList[0];
+        padNav.paneId = null;
+      }
+      applyPadNavFocus();
+    }
+    return;
+  }
+  if (padNav.zone === 'main'){
+    if (dir === 'left'){
+      padNav.zone = 'comms';
+      padNav.paneId = null;
+      padNav.trayId = null;
+      if (commsFocusIdx < 0){
+        const list = padCommsIndices();
+        if (list.length) commsFocusIdx = list[list.length - 1];
+      }
+      applyPadNavFocus();
+      return;
+    }
+    if (dir === 'right'){
+      const side = paneOrder.slice(1);
+      if (side.length){
+        padNav.zone = 'side';
+        padNav.paneId = side[Math.min(padNav.lastSideIdx, side.length - 1)];
+        padNav.trayId = null;
+        applyPadNavFocus();
+      } else if (trayList.length){
+        padNav.zone = 'tray';
+        padNav.trayId = trayList[0];
+        padNav.paneId = null;
+        applyPadNavFocus();
+      }
+      return;
+    }
+    if (dir === 'down' && trayList.length){
+      padNav.zone = 'tray';
+      padNav.trayId = trayList[0];
+      padNav.paneId = null;
+      applyPadNavFocus();
+    }
+    return;
+  }
+  if (padNav.zone === 'side'){
+    const side = paneOrder.slice(1);
+    const idx = Math.max(0, side.indexOf(padNav.paneId));
+    if (dir === 'left'){
+      padNav.zone = 'main';
+      padNav.paneId = paneOrder[0] || null;
+      applyPadNavFocus();
+      return;
+    }
+    if (dir === 'up'){
+      if (idx > 0){
+        padNav.lastSideIdx = idx - 1;
+        padNav.paneId = side[idx - 1];
+        applyPadNavFocus();
+      }
+      return;
+    }
+    if (dir === 'down'){
+      if (idx < side.length - 1){
+        padNav.lastSideIdx = idx + 1;
+        padNav.paneId = side[idx + 1];
+        applyPadNavFocus();
+      } else if (trayList.length){
+        padNav.zone = 'tray';
+        padNav.trayId = trayList[trayList.length - 1];
+        padNav.paneId = null;
+        applyPadNavFocus();
+      }
+    }
+    return;
+  }
+  if (padNav.zone === 'tray'){
+    const idx = Math.max(0, trayList.indexOf(padNav.trayId));
+    if (dir === 'left'){
+      if (idx > 0){
+        padNav.trayId = trayList[idx - 1];
+        applyPadNavFocus();
+      } else {
+        padNav.zone = 'comms';
+        padNav.trayId = null;
+        padNav.paneId = null;
+        if (commsFocusIdx < 0){
+          const list = padCommsIndices();
+          if (list.length) commsFocusIdx = list[list.length - 1];
+        }
+        applyPadNavFocus();
+      }
+      return;
+    }
+    if (dir === 'right'){
+      if (idx < trayList.length - 1){
+        padNav.trayId = trayList[idx + 1];
+        applyPadNavFocus();
+      }
+      return;
+    }
+    if (dir === 'up'){
+      const side = paneOrder.slice(1);
+      if (side.length && idx >= Math.ceil(trayList.length / 2)){
+        padNav.zone = 'side';
+        padNav.paneId = side[side.length - 1];
+        padNav.lastSideIdx = side.length - 1;
+        padNav.trayId = null;
+      } else if (paneOrder.length){
+        padNav.zone = 'main';
+        padNav.paneId = paneOrder[0];
+        padNav.trayId = null;
+      }
+      applyPadNavFocus();
+    }
+  }
+}
+
+function padNavActivate(){
+  if (padNav.zone === 'comms'){
+    padCommsActivate();
+    return;
+  }
+  if (padNav.zone === 'side' && padNav.paneId){
+    const id = padNav.paneId;
+    userFocus = id;
+    paneSeen.set(id, Date.now());
+    padNav.zone = 'main';
+    padNav.paneId = id;
+    updatePanes();
+    applyPadNavFocus();
+    return;
+  }
+  if (padNav.zone === 'tray' && padNav.trayId){
+    const id = padNav.trayId;
+    padNav.zone = 'main';
+    padNav.paneId = id;
+    padNav.trayId = null;
+    restorePane(id);
+    applyPadNavFocus();
+    return;
+  }
+  if (padNav.zone === 'main' && padNav.paneId){
+    const el = paneEl(padNav.paneId);
+    if (el && !reduced) el.animate([{ opacity:.65 }, { opacity:1 }], { duration:220, easing:'ease-out' });
+  }
 }
 
 function padCommsStep(delta){
@@ -6210,13 +6424,15 @@ function padFocusPane(slot){
   updatePanes();
 }
 
-function padScrollPane(slot, delta){
+function padScrollPane(slot, delta, axis){
   const slots = visiblePaneSlots();
   const id = slots[slot - 1];
   if (!id) return;
   const pane = paneEl(id);
   if (!pane) return;
-  const dir = delta > 0 ? 1 : -1;
+  const d = Number(delta) || 1;
+  const dir = d > 0 ? 1 : -1;
+  const px = d * 130;
   if (id === 'img'){
     const imgs = (F && F.images || []).slice(-12);
     if (imgs.length > 1){
@@ -6231,15 +6447,23 @@ function padScrollPane(slot, delta){
     zoomFileImg(id, dir > 0 ? 1.2 : 1 / 1.2);
     return;
   }
+  if (axis === 'x'){
+    const hbox = pane.querySelector('.mbody, .fbody, .tbody, .pgbody')
+      || [...pane.querySelectorAll('*')].find(el => el.scrollWidth > el.clientWidth + 4 && getComputedStyle(el).overflowX !== 'visible');
+    if (hbox){ hbox.scrollLeft += px; return; }
+    const fr = pane.querySelector('iframe');
+    if (fr && fr.contentWindow){ try { fr.contentWindow.scrollBy(px, 0); } catch (e){} }
+    return;
+  }
   const box = pane.querySelector('.mbody, .fbody, .tbody, .pgbody')
     || [...pane.querySelectorAll('*')].find(el => el.scrollHeight > el.clientHeight + 4 && getComputedStyle(el).overflowY !== 'visible');
   if (box){
-    box.scrollTop += dir * 130;
+    box.scrollTop += px;
     return;
   }
   const fr = pane.querySelector('iframe');
   if (fr && fr.contentWindow){
-    try { fr.contentWindow.scrollBy(0, dir * 130); } catch (e){}
+    try { fr.contentWindow.scrollBy(0, px); } catch (e){}
   }
 }
 
@@ -6305,12 +6529,14 @@ function runPadAction(ev){
   }
   if (!ev.action) return;
   switch (ev.action){
+    case 'nav_move': padNavMove(ev.dir || 'right'); break;
+    case 'nav_activate': padNavActivate(); break;
     case 'comms_step': padCommsStep(ev.delta || 1); break;
     case 'comms_activate': padCommsActivate(); break;
     case 'comms_live': padCommsLive(); break;
     case 'session_step': padSessionStep(ev.delta || 1); break;
     case 'focus_pane': padFocusPane(+(ev.slot || 1)); break;
-    case 'scroll_pane': padScrollPane(+(ev.slot || 1), ev.delta || 1); break;
+    case 'scroll_pane': padScrollPane(+(ev.slot || 1), ev.delta || 1, ev.axis || 'y'); break;
     case 'jump_alert_or_last': padJumpAlertOrLast(); break;
     case 'focus_prompt': padFocusPrompt(); break;
     case 'new_session': openNew(); break;
@@ -6426,6 +6652,8 @@ function padShortLabel(b){
   if (!b || !b.action) return '—';
   if (b.shortLabel) return b.shortLabel;
   switch (b.action){
+    case 'nav_move': return 'NAV';
+    case 'nav_activate': return 'SELECT';
     case 'comms_step': return 'CHAT';
     case 'comms_live': return 'LIVE';
     case 'comms_activate': return 'GO MSG';
@@ -6470,17 +6698,35 @@ function padDialHtml(id, ccw, cw, clk){
   </button>`;
 }
 
-function padKeyHtml(id, b, combos){
+function padJoyHtml(up, down, left, right){
+  const tipLines = [
+    'J Joystick · Spatial Pane Navigator',
+    up ? `↑ Up: ${up.label || up.action}` : null,
+    down ? `↓ Down: ${down.label || down.action}` : null,
+    left ? `← Left: ${left.label || left.action}` : null,
+    right ? `→ Right: ${right.label || right.action}` : null,
+    'Click to step right',
+  ].filter(Boolean).join('\n');
+  return `<button class="pad-k joy" data-pad-ctrl="J" data-pad-click="J_RIGHT" data-tip="${esc(tipLines)}">
+    <span class="pk-id">↑↓←→ J</span>
+    <span class="pk-lb">NAV</span>
+    <span class="pk-sub">PANES</span>
+  </button>`;
+}
+
+function padKeyHtml(id, b, combos, extraCls){
+  const xcls = extraCls ? ' ' + extraCls : '';
   if (!b || !b.action){
-    return `<div class="pad-k empty" data-pad-ctrl="${id}" data-tip="${esc(id + ' · Unmapped')}"><span class="pk-id">${id}</span><span class="pk-lb">—</span></div>`;
+    return `<div class="pad-k empty${xcls}" data-pad-ctrl="${id}" data-tip="${esc(id + ' · Unmapped')}"><span class="pk-id">${id}</span><span class="pk-lb">—</span></div>`;
   }
   const hasDialCombo = combos && (combos[id + '+D1_CCW'] || combos[id + '+D1_CW']);
+  const hasJoyCombo = combos && (combos[id + '+J_UP'] || combos[id + '+J_DOWN']);
   const tip = `${id} · ${b.label || b.action}`
-    + (hasDialCombo ? `\nHold ${id} + ↺↻ D1: Scroll pane ${b.slot || ''}` : '')
+    + (hasDialCombo && hasJoyCombo ? `\nHold ${id} + ↺↻ D1 / ↑↓←→ J: Scroll pane ${b.slot || ''}` : hasDialCombo ? `\nHold ${id} + ↺↻ D1: Scroll pane ${b.slot || ''}` : '')
     + (b.focusWindow ? '\nGlobal: brings Terrain window to focus' : '')
     + '\nClick to trigger';
   const shortLb = padShortLabel(b);
-  return `<button class="pad-k${b.focusWindow ? ' glob' : ''}" data-pad-ctrl="${id}" data-pad-click="${id}" data-pad-action="${esc(b.action)}" data-pad-label="${esc(shortLb)}" data-tip="${esc(tip)}">
+  return `<button class="pad-k${b.focusWindow ? ' glob' : ''}${xcls}" data-pad-ctrl="${id}" data-pad-click="${id}" data-pad-action="${esc(b.action)}" data-pad-label="${esc(shortLb)}" data-tip="${esc(tip)}">
     <span class="pk-id">${id}</span>
     <span class="pk-lb">${esc(shortLb)}</span>
   </button>`;
@@ -6488,29 +6734,46 @@ function padKeyHtml(id, b, combos){
 
 function padPanelHtml(){
   if (!PAD_STATE || !PAD_STATE.config) return '';
+  const hw = PAD_STATE.hardware || {};
+  if (!hw.connected) return '';
   const cfg = PAD_STATE.config;
   const B = cfg.bindings || {};
   const C = cfg.combos || {};
-  const hw = PAD_STATE.hardware || {};
   const configs = PAD_STATE.configs || [];
   const multi = configs.length > 1;
-  const hwTip = hw.connected
-    ? (hw.kbdOpen ? 'Creator Micro connected · global HID listener active' : hw.needsInputMonitoring ? 'Creator Micro connected · grant Input Monitoring to Terminal for global capture' : 'Creator Micro connected · browser-focused mode')
-    : 'Creator Micro unplugged · waiting for USB';
+  const model = hw.model || (cfg.device && cfg.device.model) || (B.J_UP || B.K13 !== undefined ? 'cm2' : 'gen1');
+  const isCm2 = model === 'cm2';
+  const devName = isCm2 ? 'Creator Micro 2' : 'Creator Micro';
+  const hwTip = [
+    `${devName} connected`,
+    hw.firmware ? `Firmware v${hw.firmware}` : null,
+    hw.battery != null ? `Battery ${hw.battery}%` : null,
+    hw.kbdOpen ? 'Global HID listener active' : hw.needsInputMonitoring ? 'Grant Input Monitoring to Terminal for global capture' : 'Browser-focused mode',
+  ].filter(Boolean).join(' · ');
   const cfgTip = multi ? `Active layout: ${PAD_STATE.active}\nClick to cycle (${configs.join(', ')})` : `Active layout: ${PAD_STATE.active}\nEdit macropad/configs/${PAD_STATE.active}.json`;
-  const body = padPanelClosed ? '' : `<div class="pb">
-    <div class="pad-grid">
+  const gridHtml = isCm2 ? `
+      ${padDialHtml('D1', B.D1_CCW, B.D1_CW, B.D1_CLICK)}
+      ${padKeyHtml('K1', B.K1, C)}
+      ${padKeyHtml('K2', B.K2, C)}
+      ${padJoyHtml(B.J_UP, B.J_DOWN, B.J_LEFT, B.J_RIGHT)}
+      ${padKeyHtml('K3', B.K3, C)}${padKeyHtml('K4', B.K4, C)}${padKeyHtml('K5', B.K5, C)}${padKeyHtml('K6', B.K6, C)}
+      ${padKeyHtml('K7', B.K7, C)}${padKeyHtml('K8', B.K8, C)}${padKeyHtml('K9', B.K9, C)}${padKeyHtml('K10', B.K10, C)}
+      <div class="pad-leds on" data-tip="Touch layer sensor &amp; status LEDs"><i></i><i></i><i></i></div>${padKeyHtml('K11', B.K11, C)}${padKeyHtml('K12', B.K12, C)}${padKeyHtml('K13', B.K13, C, 'frosted')}
+    ` : `
       ${padDialHtml('D1', B.D1_CCW, B.D1_CW, B.D1_CLICK)}
       ${padKeyHtml('K1', B.K1, C)}
       ${padKeyHtml('K2', B.K2, C)}
       ${padDialHtml('D2', B.D2_CCW, B.D2_CW, B.D2_CLICK)}
       ${padKeyHtml('K3', B.K3, C)}${padKeyHtml('K4', B.K4, C)}${padKeyHtml('K5', B.K5, C)}${padKeyHtml('K6', B.K6, C)}
       ${padKeyHtml('K7', B.K7, C)}${padKeyHtml('K8', B.K8, C)}${padKeyHtml('K9', B.K9, C)}${padKeyHtml('K10', B.K10, C)}
-      <div class="pad-sp"></div>${padKeyHtml('K11', B.K11, C)}${padKeyHtml('K12', B.K12, C)}<div class="pad-leds${hw.connected ? ' on' : ''}" data-tip="Hardware layer indicator LEDs"><i></i><i></i><i></i></div>
-    </div>
-    <div class="pad-ft"><span><b>●</b> GLOBAL · HOLD K3-K6+D1 SCROLL</span><span>${hw.connected ? (hw.kbdOpen ? 'GLOBAL · LIVE' : hw.needsInputMonitoring ? 'BROWSER ONLY' : 'CONNECTED') : 'STANDBY'}</span></div>
+      <div class="pad-sp"></div>${padKeyHtml('K11', B.K11, C)}${padKeyHtml('K12', B.K12, C)}<div class="pad-leds on" data-tip="Hardware layer indicator LEDs"><i></i><i></i><i></i></div>
+    `;
+  const statusTag = hw.kbdOpen ? (isCm2 ? 'CM2 · LIVE' : 'GLOBAL · LIVE') : hw.needsInputMonitoring ? 'BROWSER ONLY' : 'CONNECTED';
+  const body = padPanelClosed ? '' : `<div class="pb">
+    <div class="pad-grid">${gridHtml}</div>
+    <div class="pad-ft"><span><b>●</b> GLOBAL · HOLD K3-K6+${isCm2 ? 'D1/J' : 'D1'} SCROLL</span><span>${statusTag}</span></div>
   </div>`;
-  return `<div class="pn pad-pn" id="padPanel"><div class="ph"><i class="pd-dot${hw.connected ? ' on' : ''}" data-tip="${esc(hwTip)}"></i>Macropad <span class="jp">鍵盤</span><span class="meta"><button class="pd-cfg" data-pad-cycle="1" data-tip="${esc(cfgTip)}">${esc(PAD_STATE.active || 'v1')}</button><button class="pd-tog" data-pad-tog="1" data-tip="${padPanelClosed ? 'Expand keypad map' : 'Collapse keypad map'}">${padPanelClosed ? '+' : '–'}</button></span></div>${body}</div>`;
+  return `<div class="pn pad-pn" id="padPanel"><div class="ph"><i class="pd-dot on" data-tip="${esc(hwTip)}"></i>${isCm2 ? 'Micro 2' : 'Macropad'} <span class="jp">鍵盤</span><span class="meta"><button class="pd-cfg" data-pad-cycle="1" data-tip="${esc(cfgTip)}">${esc(PAD_STATE.active || 'v1')}</button><button class="pd-tog" data-pad-tog="1" data-tip="${padPanelClosed ? 'Expand keypad map' : 'Collapse keypad map'}">${padPanelClosed ? '+' : '–'}</button></span></div>${body}</div>`;
 }
 
 function syncPadEndArmed(){
@@ -6532,7 +6795,7 @@ function renderPadPanel(){
 
 function flashPadControl(ctrl){
   if (!ctrl) return;
-  const base = ctrl.startsWith('D1') ? 'D1' : ctrl.startsWith('D2') ? 'D2' : ctrl;
+  const base = ctrl.startsWith('D1') ? 'D1' : ctrl.startsWith('D2') ? 'D2' : ctrl.startsWith('J_') ? 'J' : ctrl;
   const el = $(`#padPanel [data-pad-ctrl="${base}"]`);
   if (!el) return;
   el.classList.add('hit');

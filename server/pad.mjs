@@ -23,7 +23,16 @@ bus.setMaxListeners(64);
 let activeName = 'v1-default';
 let activeConfig = null;
 let availableConfigs = [];
-let hwStatus = { connected: false, kbdOpen: false, seized: false, via: false, needsInputMonitoring: false };
+let hwStatus = {
+  connected: false,
+  model: null,
+  kbdOpen: false,
+  seized: false,
+  via: false,
+  ledCapable: false,
+  perKeyRgb: false,
+  needsInputMonitoring: false,
+};
 let recentEvents = [];
 let lastFocusResult = '';
 let child = null;
@@ -170,8 +179,31 @@ function sendToBridge(obj) {
   try { child.stdin.write(JSON.stringify(obj) + '\n'); } catch {}
 }
 
+function configModel(cfg) {
+  if (cfg && cfg.device && cfg.device.model) return cfg.device.model;
+  return 'gen1';
+}
+
+function autoMatchConfigForModel(model) {
+  if (!model) return false;
+  if (activeConfig && configModel(activeConfig) === model) return false;
+  const preferred = model === 'cm2' ? 'cm2-default' : 'v1-default';
+  const order = [preferred, ...availableConfigs.filter(n => n !== preferred)];
+  for (const name of order) {
+    const cfg = readJsonSafe(path.join(CONFIGS_DIR, `${name}.json`));
+    if (cfg && configModel(cfg) === model) {
+      activeName = name;
+      activeConfig = cfg;
+      lastLedSig = '';
+      return true;
+    }
+  }
+  return false;
+}
+
 function syncLed() {
-  if (!hwStatus.via || !activeConfig || !activeConfig.led || activeConfig.led.syncStatus === false) return;
+  const canLed = !!(hwStatus.ledCapable || hwStatus.via);
+  if (!canLed || !activeConfig || !activeConfig.led || activeConfig.led.syncStatus === false) return;
   const led = activeConfig.led;
   const colors = led.colors || {};
   const hasAlert = lastSessions.some(s => s && s.status === 'awaiting_permission');
@@ -193,10 +225,31 @@ function syncLed() {
     effect = led.effect != null ? led.effect : 1;
     brightness = led.brightness != null ? led.brightness : 110;
   }
-  const sig = `${hue}:${sat}:${brightness}:${effect}`;
+  let keysPayload = null;
+  if (hwStatus.perKeyRgb) {
+    const kc = led.keyColors || {};
+    const bindings = activeConfig.bindings || {};
+    const baseBri = Math.max(0.15, Math.min(1, (led.brightness != null ? led.brightness : 110) / 220));
+    keysPayload = [];
+    for (let i = 0; i < 13; i++) {
+      const kName = `K${i + 1}`;
+      const b = bindings[kName];
+      const action = b && b.action;
+      if (hasAlert && (action === 'approve' || action === 'jump_alert_or_last')) {
+        keysPayload.push({ id: i, c: '0xff1744', b: 0.95, e: 4, s: 0.65 });
+      } else if (kc[kName]) {
+        keysPayload.push({ id: i, c: kc[kName], b: baseBri, e: 1, s: 0.5 });
+      } else {
+        keysPayload.push({ id: i, c: 0, b: 0, e: 0, s: 0.5 });
+      }
+    }
+  }
+  const sig = `${hwStatus.model}:${hue}:${sat}:${brightness}:${effect}:${keysPayload ? JSON.stringify(keysPayload) : ''}`;
   if (sig === lastLedSig) return;
   lastLedSig = sig;
-  sendToBridge({ type: 'led', hue, sat, brightness, effect });
+  const msg = { type: 'led', hue, sat, brightness, effect };
+  if (keysPayload) msg.keys = keysPayload;
+  sendToBridge(msg);
 }
 
 export function updatePadSessions(sessions, selectedEngine) {
@@ -251,7 +304,7 @@ export function dispatchPadAction(actionPayload) {
   }
   if (!actionPayload.action) throw new Error('Missing action or control');
   const payload = Object.assign({ ts: Date.now(), config: activeName }, actionPayload);
-  recentEvents.push({ control, action: payload.action, focusWindow: !!payload.focusWindow, ts: payload.ts });
+  recentEvents.push({ control: payload.control || null, action: payload.action, focusWindow: !!payload.focusWindow, ts: payload.ts });
   if (recentEvents.length > 20) recentEvents = recentEvents.slice(-20);
   if (payload.focusWindow) focusTerrainWindow(serverPort);
   bus.emit('event', payload);
@@ -291,18 +344,27 @@ function startBridge() {
       let msg;
       try { msg = JSON.parse(line); } catch { continue; }
       if (msg.type === 'status') {
-        const wasVia = hwStatus.via;
+        const wasLed = !!(hwStatus.ledCapable || hwStatus.via);
+        const prevModel = hwStatus.model;
         hwStatus = {
           connected: !!msg.connected,
+          model: msg.model || null,
           kbdOpen: !!msg.kbdOpen,
           seized: !!msg.seized,
           via: !!msg.via,
+          ledCapable: !!(msg.ledCapable || msg.via),
+          perKeyRgb: !!msg.perKeyRgb,
           needsInputMonitoring: !!msg.needsInputMonitoring,
+          ...(msg.firmware ? { firmware: msg.firmware } : {}),
+          ...(msg.battery != null ? { battery: msg.battery } : {}),
         };
+        if (hwStatus.model && hwStatus.model !== prevModel) {
+          autoMatchConfigForModel(hwStatus.model);
+        }
         if (hwStatus.needsInputMonitoring) {
           console.log('[macropad] Creator Micro detected, but macOS blocked exclusive HID capture. Grant Input Monitoring to your terminal/node app in System Settings -> Privacy & Security -> Input Monitoring for global (unfocused) shortcuts.');
         }
-        if (hwStatus.via && !wasVia) lastLedSig = '';
+        if ((hwStatus.ledCapable || hwStatus.via) && !wasLed) lastLedSig = '';
         bus.emit('state', padState());
         syncLed();
       } else if (msg.type === 'control' && msg.control) {
@@ -319,7 +381,16 @@ function startBridge() {
 
   proc.on('exit', () => {
     if (child === proc) child = null;
-    hwStatus = { connected: false, kbdOpen: false, seized: false, via: false, needsInputMonitoring: false };
+    hwStatus = {
+      connected: false,
+      model: null,
+      kbdOpen: false,
+      seized: false,
+      via: false,
+      ledCapable: false,
+      perKeyRgb: false,
+      needsInputMonitoring: false,
+    };
     lastLedSig = '';
     bus.emit('state', padState());
     if (!stopped) {

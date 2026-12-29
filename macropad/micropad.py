@@ -14,6 +14,7 @@ Features (zero third-party dependencies, pure macOS IOKit via ctypes):
 from __future__ import annotations
 
 import argparse
+import colorsys
 import ctypes
 import ctypes.util
 import json
@@ -25,6 +26,7 @@ import time
 from pathlib import Path
 from typing import Any
 
+# Gen 1: Work Louder x Figma Creator Micro (QMK/VIA)
 VID = 0x574C
 PID = 0xE6E3
 RAW_USAGE_PAGE = 0xFF60
@@ -35,6 +37,27 @@ NKRO_USAGE = 0x0002
 ROWS = 4
 COLS = 4
 ENCODERS = 2
+
+# Gen 2: Work Louder Creator Micro 2 (ESP32-S3, Raw HID JSON-RPC)
+CM2_VID = 0x303A
+CM2_PIDS = {0x8297, 0x8298}
+CM2_VENDOR_UP = 0xFF00
+CM2_VENDOR_U = 0x0001
+CM2_REPORT_ID = 0x06
+CM2_CH_RPC = 2
+CM2_CHUNK = 61
+
+CM2_AG_TO_CONTROL: dict[str, str] = {
+    **{f"AG{i:02d}": f"K{i + 1}" for i in range(13)},
+    "AG13": "D1_CW",
+    "AG14": "D1_CCW",
+    "AG15": "J_DOWN",
+    "AG16": "J_LEFT",
+    "AG17": "J_UP",
+    "AG18": "J_RIGHT",
+    "AG19": "D1_CLICK",
+}
+CM2_HOLDABLE: set[str] = {f"K{i + 1}" for i in range(13)} | {"D1_CLICK"}
 
 ROOT_DIR = Path(__file__).resolve().parent.parent
 MACROPAD_DIR = ROOT_DIR / "macropad"
@@ -234,6 +257,12 @@ def _load_iokit():
     cf.CFSetGetCount.argtypes = [ctypes.c_void_p]
     cf.CFSetGetCount.restype = ctypes.c_long
     cf.CFSetGetValues.argtypes = [ctypes.c_void_p, ctypes.POINTER(ctypes.c_void_p)]
+    cf.CFArrayGetCount.argtypes = [ctypes.c_void_p]
+    cf.CFArrayGetCount.restype = ctypes.c_long
+    cf.CFArrayGetValueAtIndex.argtypes = [ctypes.c_void_p, ctypes.c_long]
+    cf.CFArrayGetValueAtIndex.restype = ctypes.c_void_p
+    cf.CFDictionaryGetValue.argtypes = [ctypes.c_void_p, ctypes.c_void_p]
+    cf.CFDictionaryGetValue.restype = ctypes.c_void_p
     cf.CFRelease.argtypes = [ctypes.c_void_p]
     cf.CFRunLoopGetCurrent.restype = ctypes.c_void_p
     cf.CFRunLoopRunInMode.argtypes = [ctypes.c_void_p, ctypes.c_double, ctypes.c_bool]
@@ -284,6 +313,95 @@ def _get_int_prop(io, cf, dev: Any, key: str) -> int | None:
     num = ctypes.c_int32()
     if cf.CFNumberGetValue(val, 3, ctypes.byref(num)):
         return num.value
+    return None
+
+
+def _has_usage_pair(io, cf, dev: Any, want_up: int, want_u: int) -> bool:
+    k = cf.CFStringCreateWithCString(None, b"DeviceUsagePairs", 0x08000100)
+    arr = io.IOHIDDeviceGetProperty(dev, k)
+    cf.CFRelease(k)
+    if not arr:
+        return False
+    kup = cf.CFStringCreateWithCString(None, b"DeviceUsagePage", 0x08000100)
+    ku = cf.CFStringCreateWithCString(None, b"DeviceUsage", 0x08000100)
+    try:
+        cnt = cf.CFArrayGetCount(arr)
+        for i in range(cnt):
+            d = cf.CFArrayGetValueAtIndex(arr, i)
+            v_up = cf.CFDictionaryGetValue(d, kup)
+            v_u = cf.CFDictionaryGetValue(d, ku)
+            n_up, n_u = ctypes.c_int32(), ctypes.c_int32()
+            if (
+                v_up and v_u
+                and cf.CFNumberGetValue(v_up, 3, ctypes.byref(n_up))
+                and cf.CFNumberGetValue(v_u, 3, ctypes.byref(n_u))
+                and n_up.value == want_up
+                and n_u.value == want_u
+            ):
+                return True
+        return False
+    finally:
+        cf.CFRelease(kup)
+        cf.CFRelease(ku)
+
+
+def _drain_json(accum: str) -> tuple[list[dict[str, Any]], str]:
+    out: list[dict[str, Any]] = []
+    depth = 0
+    start = -1
+    in_str = False
+    esc = False
+    i = 0
+    while i < len(accum):
+        c = accum[i]
+        if in_str:
+            if esc:
+                esc = False
+            elif c == "\\":
+                esc = True
+            elif c == '"':
+                in_str = False
+        else:
+            if c == '"':
+                in_str = True
+            elif c == "{":
+                if depth == 0:
+                    start = i
+                depth += 1
+            elif c == "}" and depth > 0:
+                depth -= 1
+                if depth == 0:
+                    try:
+                        obj = json.loads(accum[start : i + 1])
+                        if isinstance(obj, dict):
+                            out.append(obj)
+                    except Exception:
+                        pass
+                    accum = accum[i + 1 :]
+                    i = -1
+                    start = -1
+        i += 1
+    if len(accum) > 8192:
+        accum = ""
+    return out, accum
+
+
+def _qmk_hsv_to_rgb24(hue: int, sat: int) -> int:
+    r, g, b = colorsys.hsv_to_rgb((int(hue) & 0xFF) / 255.0, max(0.0, min(1.0, int(sat) / 255.0)), 1.0)
+    return (int(round(r * 255)) << 16) | (int(round(g * 255)) << 8) | int(round(b * 255))
+
+
+def _parse_rgb24(val: Any) -> int | None:
+    if val is None:
+        return None
+    if isinstance(val, int):
+        return val & 0xFFFFFF
+    if isinstance(val, str):
+        s = val.strip().lower()
+        if s.startswith("#"):
+            return int(s[1:], 16) & 0xFFFFFF
+        if s.startswith("0x"):
+            return int(s, 16) & 0xFFFFFF
     return None
 
 
@@ -489,10 +607,11 @@ def _emit(obj: dict[str, Any]) -> None:
 
 class PadBridge:
     """
-    Hot-plug aware macOS IOKit listener for Work Louder Creator Micro.
-    Reads atomic 8-byte Boot Keyboard HID reports directly from VID 0x574C / PID 0xE6E3
-    (UsagePage 0x01, Usage 0x06), emits decoded control IDs as NDJSON on stdout, and
-    accepts diffuse underglow RGB LED commands on stdin via VIA Raw HID (0xFF60:0x61).
+    Hot-plug aware macOS IOKit listener for Work Louder macropads:
+      - Gen 1 (Creator Micro / Figma, VID 0x574C / PID 0xE6E3): Boot Keyboard HID + VIA Raw HID LEDs
+      - Gen 2 (Creator Micro 2, VID 0x303A / PID 0x8298|0x8297): Vendor Raw HID JSON-RPC (0xFF00:1)
+        for zero-keystroke press/release events (v.oai.hid) + per-key & ambient RGB (v.oai.thstatus/rgbcfg).
+    Emits decoded control IDs as NDJSON on stdout and accepts LED commands on stdin.
     """
 
     def __init__(self) -> None:
@@ -516,18 +635,29 @@ class PadBridge:
         ]
 
         self.mgr = None
+        # Gen 1 state
         self.kbd_dev: ctypes.c_void_p | None = None
         self.kbd_buf = (ctypes.c_uint8 * 64)()
         self.prev_keys: set[int] = set()
         self.held_usage_to_ctrl: dict[int, str] = {}
         self.via_dev: ctypes.c_void_p | None = None
         self.seized = False
+        # CM2 state
+        self.cm2_dev: ctypes.c_void_p | None = None
+        self.cm2_buf = (ctypes.c_uint8 * 64)()
+        self.cm2_accum = ""
+        self.cm2_held: list[str] = []
+        self.cm2_rpc_id = 1
+        self.cm2_fw: str | None = None
+        self.cm2_battery: int | None = None
+
         self.running = True
         self._last_status: dict[str, Any] | None = None
 
         self._on_match_cb = self._dev_cb_type(self._on_match)
         self._on_remove_cb = self._dev_cb_type(self._on_remove)
         self._on_report_cb = self._rep_cb_type(self._on_report)
+        self._on_cm2_report_cb = self._rep_cb_type(self._on_cm2_report)
 
     def _has_input_monitoring(self) -> bool:
         try:
@@ -538,22 +668,84 @@ class PadBridge:
 
     def _emit_status(self, force: bool = False) -> None:
         has_im = self._has_input_monitoring()
-        kbd_open = self.kbd_dev is not None and has_im
-        st = {
+        if self.cm2_dev is not None:
+            model: str | None = "cm2"
+            connected = True
+            kbd_open = has_im
+            seized = has_im
+            led_capable = True
+            per_key_rgb = True
+        elif self.kbd_dev is not None or self.via_dev is not None:
+            model = "gen1"
+            connected = True
+            kbd_open = self.kbd_dev is not None and has_im
+            seized = bool(self.seized and kbd_open)
+            led_capable = self.via_dev is not None
+            per_key_rgb = False
+        else:
+            model = None
+            connected = False
+            kbd_open = False
+            seized = False
+            led_capable = False
+            per_key_rgb = False
+
+        st: dict[str, Any] = {
             "type": "status",
-            "connected": bool(self.kbd_dev is not None or self.via_dev is not None),
+            "connected": connected,
+            "model": model,
             "kbdOpen": kbd_open,
-            "seized": bool(self.seized and kbd_open),
+            "seized": seized,
             "via": self.via_dev is not None,
+            "ledCapable": led_capable,
+            "perKeyRgb": per_key_rgb,
             "needsInputMonitoring": not has_im,
         }
+        if model == "cm2":
+            if self.cm2_fw:
+                st["firmware"] = self.cm2_fw
+            if self.cm2_battery is not None:
+                st["battery"] = self.cm2_battery
         if force or st != self._last_status:
             self._last_status = st
             _emit(st)
 
+    def _cm2_send_rpc(self, method: str, params: Any = None) -> int:
+        if not self.cm2_dev:
+            return 0
+        req_id = self.cm2_rpc_id
+        self.cm2_rpc_id = (self.cm2_rpc_id % 990) + 1
+        payload = json.dumps({"method": method, "params": params, "id": req_id}, separators=(",", ":")).encode("utf-8")
+        for off in range(0, len(payload), CM2_CHUNK):
+            chunk = payload[off : off + CM2_CHUNK]
+            out = (ctypes.c_uint8 * 64)(*([0] * 64))
+            out[0] = CM2_REPORT_ID
+            out[1] = CM2_CH_RPC
+            out[2] = len(chunk)
+            for idx, b in enumerate(chunk):
+                out[3 + idx] = b
+            self.io.IOHIDDeviceSetReport(self.cm2_dev, 1, CM2_REPORT_ID, out, 64)
+        return req_id
+
     def _on_match(self, _ctx, _res, _sender, dev) -> None:
         vid = _get_int_prop(self.io, self.cf, dev, "VendorID")
         pid = _get_int_prop(self.io, self.cf, dev, "ProductID")
+
+        # Creator Micro 2 (ESP32-S3, vendor JSON-RPC collection 0xFF00:1)
+        if vid == CM2_VID and pid in CM2_PIDS:
+            if _has_usage_pair(self.io, self.cf, dev, CM2_VENDOR_UP, CM2_VENDOR_U):
+                if self.cm2_dev is None and self.io.IOHIDDeviceOpen(dev, 0) == 0:
+                    self.cm2_dev = dev
+                    self.cm2_accum = ""
+                    self.cm2_held.clear()
+                    self.cm2_fw = None
+                    self.cm2_battery = None
+                    self.io.IOHIDDeviceScheduleWithRunLoop(dev, self.runloop, self.runloop_mode)
+                    self.io.IOHIDDeviceRegisterInputReportCallback(dev, self.cm2_buf, 64, self._on_cm2_report_cb, None)
+                    self._cm2_send_rpc("device.status", None)
+                self._emit_status()
+            return
+
         if vid != VID or pid != PID:
             return
         up = _get_int_prop(self.io, self.cf, dev, "PrimaryUsagePage")
@@ -582,6 +774,13 @@ class PadBridge:
 
     def _on_remove(self, _ctx, _res, _sender, dev) -> None:
         dev_id = int(dev)
+        if self.cm2_dev and int(self.cm2_dev) == dev_id:
+            self.cm2_dev = None
+            self.cm2_accum = ""
+            self.cm2_held.clear()
+            self.cm2_fw = None
+            self.cm2_battery = None
+            self._emit_status()
         if self.via_dev and int(self.via_dev) == dev_id:
             self.via_dev = None
             self._emit_status()
@@ -591,6 +790,53 @@ class PadBridge:
             self.prev_keys.clear()
             self.held_usage_to_ctrl.clear()
             self._emit_status()
+
+    def _on_cm2_report(self, _ctx, _res, _sender, _rtype, rid, report, length) -> None:
+        if length < 3:
+            return
+        data = bytes(report[:length])
+        if rid != CM2_REPORT_ID and data[0] != CM2_REPORT_ID:
+            return
+        off = 1 if data[0] == CM2_REPORT_ID else 0
+        if len(data) < off + 2:
+            return
+        ch, n = data[off], data[off + 1]
+        if ch != CM2_CH_RPC or n > CM2_CHUNK or off + 2 + n > len(data):
+            return
+        self.cm2_accum += data[off + 2 : off + 2 + n].decode("utf-8", errors="replace")
+        objs, self.cm2_accum = _drain_json(self.cm2_accum)
+        for obj in objs:
+            # Handle device.status response (firmware + battery metadata)
+            if obj.get("method") == "device.status" and isinstance(obj.get("result"), dict):
+                res = obj["result"]
+                if res.get("version"):
+                    self.cm2_fw = str(res["version"])
+                if isinstance(res.get("battery"), (int, float)):
+                    self.cm2_battery = int(res["battery"])
+                self._emit_status()
+                continue
+            # Handle device-pushed notifications (envelope uses m/p)
+            method = obj.get("m") if "m" in obj else obj.get("method")
+            params = obj.get("p") if "m" in obj else obj.get("params")
+            if method != "v.oai.hid" or not isinstance(params, dict):
+                continue
+            k = str(params.get("k") or "")
+            act = params.get("act")
+            ctrl = CM2_AG_TO_CONTROL.get(k)
+            if not ctrl:
+                continue
+            if act == 0:
+                if ctrl in self.cm2_held:
+                    self.cm2_held.remove(ctrl)
+                continue
+            if act == 1:
+                held = [c for c in self.cm2_held if c != ctrl]
+                if ctrl in CM2_HOLDABLE and ctrl not in self.cm2_held:
+                    self.cm2_held.append(ctrl)
+                ev: dict[str, Any] = {"type": "control", "control": ctrl, "ts": int(time.time() * 1000)}
+                if held:
+                    ev["held"] = held
+                _emit(ev)
 
     def _on_report(self, _ctx, _res, _sender, _rtype, _rid, report, length) -> None:
         if length < 3:
@@ -619,6 +865,41 @@ class PadBridge:
                 _emit(ev)
 
     def _set_led(self, msg: dict[str, Any]) -> None:
+        if self.cm2_dev:
+            # Ambient underglow from hue/sat/brightness/effect (or explicit ambientRgb)
+            rgb = _parse_rgb24(msg.get("ambientRgb"))
+            if rgb is None and msg.get("hue") is not None and msg.get("sat") is not None:
+                rgb = _qmk_hsv_to_rgb24(int(msg["hue"]), int(msg["sat"]))
+            if rgb is not None:
+                bri = max(0.0, min(1.0, int(msg.get("brightness", 110)) / 255.0))
+                eff_in = int(msg.get("effect", 1))
+                # Map QMK effect (0=off, 1=solid, 2=breathing) -> CM2 effect (0=off, 1=solid, 4=breathing)
+                cm2_eff = 0 if eff_in == 0 else (4 if eff_in == 2 else 1)
+                self._cm2_send_rpc("v.oai.rgbcfg", {
+                    "keys": {"e": 0, "b": 0, "s": 0.5, "m": 1, "c": 0},
+                    "ambient": {"e": cm2_eff, "b": round(bri, 3), "s": 0.5, "m": 1, "c": rgb},
+                })
+            # Per-key RGB list (13 keys, 0-indexed)
+            keys = msg.get("keys")
+            if isinstance(keys, list) and keys:
+                threads = []
+                for item in keys:
+                    if not isinstance(item, dict) or "id" not in item:
+                        continue
+                    c = _parse_rgb24(item.get("c"))
+                    e = int(item.get("e", 1 if c is not None else 0))
+                    b = float(item.get("b", 0.55 if e else 0.0))
+                    threads.append({
+                        "id": int(item["id"]),
+                        "c": c if c is not None else 0,
+                        "b": round(max(0.0, min(1.0, b)), 3),
+                        "e": e,
+                        "s": float(item.get("s", 0.5)),
+                    })
+                if threads:
+                    self._cm2_send_rpc("v.oai.thstatus", threads)
+            return
+
         if not self.via_dev:
             return
         def send_raw(payload: list[int]) -> None:
@@ -680,6 +961,8 @@ class PadBridge:
             self.cf.CFRunLoopRunInMode(self.runloop_mode, 0.05, False)
             self._poll_stdin()
 
+        if self.cm2_dev:
+            self.io.IOHIDDeviceClose(self.cm2_dev, 0)
         if self.kbd_dev:
             self.io.IOHIDDeviceClose(self.kbd_dev, 0)
         if self.via_dev:

@@ -1,0 +1,282 @@
+{
+  "name": "cm2-default",
+  "version": 1,
+  "description": "Terrain layout for Work Louder Creator Micro 2 (13 keys + top-left dial + top-right spatial joystick)",
+  "device": {
+    "name": "Work Louder Creator Micro 2",
+    "model": "cm2",
+    "vid": "0x303a",
+    "pid": "0x8298",
+    "layout": "2-4-4-3"
+  },
+  "led": {
+    "syncStatus": true,
+    "brightness": 110,
+    "effect": 1,
+    "colors": {
+      "antigravity": [224, 240],
+      "claude": [96, 240],
+      "alert": [0, 255],
+      "idle": [140, 180]
+    },
+    "keyColors": {
+      "K1": "0x35d0ff",
+      "K2": "0x7c4dff",
+      "K3": "0x1e88e5",
+      "K4": "0x1e88e5",
+      "K5": "0x1e88e5",
+      "K6": "0x1e88e5",
+      "K7": "0x00e676",
+      "K8": "0x26c6da",
+      "K9": "0xff5252",
+      "K10": null,
+      "K11": "0xffab00",
+      "K12": "0xd8e2f0",
+      "K13": null
+    }
+  },
+  "bindings": {
+    "D1_CCW": {
+      "action": "session_step",
+      "delta": -1,
+      "label": "Prev session"
+    },
+    "D1_CW": {
+      "action": "session_step",
+      "delta": 1,
+      "label": "Next session"
+    },
+    "D1_CLICK": {
+      "action": "toggle_hive",
+      "label": "Toggle Hive/List"
+    },
+    "J_UP": {
+      "action": "nav_move",
+      "dir": "up",
+      "label": "Nav up / prev msg"
+    },
+    "J_DOWN": {
+      "action": "nav_move",
+      "dir": "down",
+      "label": "Nav down / next msg"
+    },
+    "J_LEFT": {
+      "action": "nav_move",
+      "dir": "left",
+      "label": "Nav left"
+    },
+    "J_RIGHT": {
+      "action": "nav_move",
+      "dir": "right",
+      "label": "Nav right"
+    },
+    "K1": {
+      "action": "nav_activate",
+      "focusWindow": true,
+      "label": "Focus / open selected"
+    },
+    "K2": {
+      "action": "new_session",
+      "focusWindow": true,
+      "label": "New session"
+    },
+    "K3": {
+      "action": "focus_pane",
+      "slot": 1,
+      "label": "Focus pane 1"
+    },
+    "K4": {
+      "action": "focus_pane",
+      "slot": 2,
+      "label": "Focus pane 2"
+    },
+    "K5": {
+      "action": "focus_pane",
+      "slot": 3,
+      "label": "Focus pane 3"
+    },
+    "K6": {
+      "action": "focus_pane",
+      "slot": 4,
+      "label": "Focus pane 4"
+    },
+    "K7": {
+      "action": "approve",
+      "label": "Accept / Run"
+    },
+    "K8": {
+      "action": "approve_subagent",
+      "label": "Accept subagent (Ctrl+K)"
+    },
+    "K9": {
+      "action": "end_session",
+      "label": "End session (press twice)"
+    },
+    "K10": null,
+    "K11": {
+      "action": "jump_alert_or_last",
+      "focusWindow": true,
+      "label": "Approval / Last"
+    },
+    "K12": {
+      "action": "focus_prompt",
+      "focusWindow": true,
+      "label": "Focus chat box"
+    },
+    "K13": null
+  },
+  "combos": {
+    "K3+D1_CCW": {
+      "action": "scroll_pane",
+      "slot": 1,
+      "delta": -1,
+      "label": "Scroll pane 1 up"
+    },
+    "K3+D1_CW": {
+      "action": "scroll_pane",
+      "slot": 1,
+      "delta": 1,
+      "label": "Scroll pane 1 down"
+    },
+    "K3+J_UP": {
+      "action": "scroll_pane",
+      "slot": 1,
+      "delta": -2,
+      "label": "Scroll pane 1 up"
+    },
+    "K3+J_DOWN": {
+      "action": "scroll_pane",
+      "slot": 1,
+      "delta": 2,
+      "label": "Scroll pane 1 down"
+    },
+    "K3+J_LEFT": {
+      "action": "scroll_pane",
+      "slot": 1,
+      "axis": "x",
+      "delta": -2,
+      "label": "Scroll pane 1 left"
+    },
+    "K3+J_RIGHT": {
+      "action": "scroll_pane",
+      "slot": 1,
+      "axis": "x",
+      "delta": 2,
+      "label": "Scroll pane 1 right"
+    },
+    "K4+D1_CCW": {
+      "action": "scroll_pane",
+      "slot": 2,
+      "delta": -1,
+      "label": "Scroll pane 2 up"
+    },
+    "K4+D1_CW": {
+      "action": "scroll_pane",
+      "slot": 2,
+      "delta": 1,
+      "label": "Scroll pane 2 down"
+    },
+    "K4+J_UP": {
+      "action": "scroll_pane",
+      "slot": 2,
+      "delta": -2,
+      "label": "Scroll pane 2 up"
+    },
+    "K4+J_DOWN": {
+      "action": "scroll_pane",
+      "slot": 2,
+      "delta": 2,
+      "label": "Scroll pane 2 down"
+    },
+    "K4+J_LEFT": {
+      "action": "scroll_pane",
+      "slot": 2,
+      "axis": "x",
+      "delta": -2,
+      "label": "Scroll pane 2 left"
+    },
+    "K4+J_RIGHT": {
+      "action": "scroll_pane",
+      "slot": 2,
+      "axis": "x",
+      "delta": 2,
+      "label": "Scroll pane 2 right"
+    },
+    "K5+D1_CCW": {
+      "action": "scroll_pane",
+      "slot": 3,
+      "delta": -1,
+      "label": "Scroll pane 3 up"
+    },
+    "K5+D1_CW": {
+      "action": "scroll_pane",
+      "slot": 3,
+      "delta": 1,
+      "label": "Scroll pane 3 down"
+    },
+    "K5+J_UP": {
+      "action": "scroll_pane",
+      "slot": 3,
+      "delta": -2,
+      "label": "Scroll pane 3 up"
+    },
+    "K5+J_DOWN": {
+      "action": "scroll_pane",
+      "slot": 3,
+      "delta": 2,
+      "label": "Scroll pane 3 down"
+    },
+    "K5+J_LEFT": {
+      "action": "scroll_pane",
+      "slot": 3,
+      "axis": "x",
+      "delta": -2,
+      "label": "Scroll pane 3 left"
+    },
+    "K5+J_RIGHT": {
+      "action": "scroll_pane",
+      "slot": 3,
+      "axis": "x",
+      "delta": 2,
+      "label": "Scroll pane 3 right"
+    },
+    "K6+D1_CCW": {
+      "action": "scroll_pane",
+      "slot": 4,
+      "delta": -1,
+      "label": "Scroll pane 4 up"
+    },
+    "K6+D1_CW": {
+      "action": "scroll_pane",
+      "slot": 4,
+      "delta": 1,
+      "label": "Scroll pane 4 down"
+    },
+    "K6+J_UP": {
+      "action": "scroll_pane",
+      "slot": 4,
+      "delta": -2,
+      "label": "Scroll pane 4 up"
+    },
+    "K6+J_DOWN": {
+      "action": "scroll_pane",
+      "slot": 4,
+      "delta": 2,
+      "label": "Scroll pane 4 down"
+    },
+    "K6+J_LEFT": {
+      "action": "scroll_pane",
+      "slot": 4,
+      "axis": "x",
+      "delta": -2,
+      "label": "Scroll pane 4 left"
+    },
+    "K6+J_RIGHT": {
+      "action": "scroll_pane",
+      "slot": 4,
+      "axis": "x",
+      "delta": 2,
+      "label": "Scroll pane 4 right"
+    }
+  }
+}

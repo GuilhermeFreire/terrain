@@ -13,6 +13,17 @@
     "syncStatus": true,
     "brightness": 110,
     "effect": 1,
+    "ambient": {
+      "color": "0x00e676",
+      "effect": 2,
+      "brightness": 0.7,
+      "speed": 0.35,
+      "magic": 0.8
+    },
+    "paneColors": {
+      "terrain": "0x00e676",
+      "active": "0xffab00"
+    },
     "colors": {
       "antigravity": [224, 240],
       "claude": [96, 240],
@@ -22,10 +33,10 @@
     "keyColors": {
       "K1": "0x35d0ff",
       "K2": "0x7c4dff",
-      "K3": "0x1e88e5",
-      "K4": "0x1e88e5",
-      "K5": "0x1e88e5",
-      "K6": "0x1e88e5",
+      "K3": null,
+      "K4": null,
+      "K5": null,
+      "K6": null,
       "K7": "0x00e676",
       "K8": "0x26c6da",
       "K9": "0xff5252",

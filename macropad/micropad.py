@@ -866,18 +866,26 @@ class PadBridge:
 
     def _set_led(self, msg: dict[str, Any]) -> None:
         if self.cm2_dev:
-            # Ambient underglow from hue/sat/brightness/effect (or explicit ambientRgb)
+            # Ambient underglow: explicit CM2 ambient params or fallback from QMK hue/sat/brightness/effect
             rgb = _parse_rgb24(msg.get("ambientRgb"))
             if rgb is None and msg.get("hue") is not None and msg.get("sat") is not None:
                 rgb = _qmk_hsv_to_rgb24(int(msg["hue"]), int(msg["sat"]))
             if rgb is not None:
-                bri = max(0.0, min(1.0, int(msg.get("brightness", 110)) / 255.0))
-                eff_in = int(msg.get("effect", 1))
-                # Map QMK effect (0=off, 1=solid, 2=breathing) -> CM2 effect (0=off, 1=solid, 4=breathing)
-                cm2_eff = 0 if eff_in == 0 else (4 if eff_in == 2 else 1)
+                if msg.get("ambientBrightness") is not None:
+                    bri = max(0.0, min(1.0, float(msg["ambientBrightness"])))
+                else:
+                    bri = max(0.0, min(1.0, int(msg.get("brightness", 110)) / 255.0))
+                if msg.get("ambientEffect") is not None:
+                    cm2_eff = int(msg["ambientEffect"])
+                else:
+                    eff_in = int(msg.get("effect", 1))
+                    # Map QMK effect (0=off, 1=solid, 2=breathing) -> CM2 effect (0=off, 1=solid, 4=breathing)
+                    cm2_eff = 0 if eff_in == 0 else (4 if eff_in == 2 else 1)
+                spd = max(0.0, min(1.0, float(msg.get("ambientSpeed", 0.5))))
+                mag = max(0.0, min(1.0, float(msg.get("ambientMagic", 1.0))))
                 self._cm2_send_rpc("v.oai.rgbcfg", {
                     "keys": {"e": 0, "b": 0, "s": 0.5, "m": 1, "c": 0},
-                    "ambient": {"e": cm2_eff, "b": round(bri, 3), "s": 0.5, "m": 1, "c": rgb},
+                    "ambient": {"e": cm2_eff, "b": round(bri, 3), "s": round(spd, 3), "m": round(mag, 3), "c": rgb},
                 })
             # Per-key RGB list (13 keys, 0-indexed)
             keys = msg.get("keys")

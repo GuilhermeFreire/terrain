@@ -19,7 +19,7 @@ import {
   notesSyncView, onNotesSyncChange, isNotesSyncSessionId, isNotesSyncPayload, triggerNotesSync,
 } from './notes-sync.mjs';
 import {
-  initPad, padState, switchPadConfig, dispatchPadAction, onPadEvent, onPadState, updatePadSessions,
+  initPad, padState, switchPadConfig, dispatchPadAction, onPadEvent, onPadState, updatePadSessions, updatePadPanes,
 } from './pad.mjs';
 
 const PORT = +(process.env.CUI_PORT || 7878);
@@ -244,6 +244,11 @@ async function handler(req, res) {
     if (p === '/api/pad/config') {
       const body = await readBody(req);
       return send(res, 200, switchPadConfig(body && body.active));
+    }
+    if (p === '/api/pad/panes') {
+      const body = await readBody(req);
+      updatePadPanes(body && body.slots);
+      return send(res, 200, { ok: true });
     }
     const m = p.match(/^\/api\/session\/([\w-]+)\/(prompt|key|answer|menu|html|file|end|swap|restart|mcp|tag|pop-queue|send-queue)$/);
     if (!m) return send(res, 404, { error: 'not found' });

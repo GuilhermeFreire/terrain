@@ -42,6 +42,7 @@ let serverPort = 7878;
 let lastLedSig = '';
 let lastSessions = [];
 let lastSelectedEngine = 'antigravity';
+let lastPaneSlots = [{ id: 'map', isMap: true, isMain: true }];
 let focusBusy = false;
 
 function readJsonSafe(file) {
@@ -226,8 +227,12 @@ function syncLed() {
     brightness = led.brightness != null ? led.brightness : 110;
   }
   let keysPayload = null;
+  let ambientOverrides = null;
   if (hwStatus.perKeyRgb) {
     const kc = led.keyColors || {};
+    const pc = led.paneColors || {};
+    const terrainColor = pc.terrain || '0x00e676';
+    const activePaneColor = pc.active || '0xffab00';
     const bindings = activeConfig.bindings || {};
     const baseBri = Math.max(0.15, Math.min(1, (led.brightness != null ? led.brightness : 110) / 220));
     keysPayload = [];
@@ -237,19 +242,55 @@ function syncLed() {
       const action = b && b.action;
       if (hasAlert && (action === 'approve' || action === 'jump_alert_or_last')) {
         keysPayload.push({ id: i, c: '0xff1744', b: 0.95, e: 4, s: 0.65 });
+      } else if (action === 'focus_pane' && b && b.slot >= 1 && b.slot <= 4) {
+        const slotInfo = lastPaneSlots[b.slot - 1];
+        if (slotInfo) {
+          const color = slotInfo.isMap ? terrainColor : activePaneColor;
+          const bri = slotInfo.isMain ? 0.92 : 0.48;
+          keysPayload.push({ id: i, c: color, b: bri, e: 1, s: 0.5 });
+        } else {
+          keysPayload.push({ id: i, c: 0, b: 0, e: 0, s: 0.5 });
+        }
       } else if (kc[kName]) {
         keysPayload.push({ id: i, c: kc[kName], b: baseBri, e: 1, s: 0.5 });
       } else {
         keysPayload.push({ id: i, c: 0, b: 0, e: 0, s: 0.5 });
       }
     }
+    if (hasAlert) {
+      ambientOverrides = {
+        ambientRgb: '0xff1744',
+        ambientEffect: 4,
+        ambientBrightness: 0.9,
+        ambientSpeed: 0.65,
+        ambientMagic: 1.0,
+      };
+    } else if (led.ambient && typeof led.ambient === 'object') {
+      ambientOverrides = {
+        ambientRgb: led.ambient.color || '0x00e676',
+        ambientEffect: led.ambient.effect != null ? led.ambient.effect : 5,
+        ambientBrightness: led.ambient.brightness != null ? led.ambient.brightness : 0.65,
+        ambientSpeed: led.ambient.speed != null ? led.ambient.speed : 0.35,
+        ambientMagic: led.ambient.magic != null ? led.ambient.magic : 0.8,
+      };
+    }
   }
-  const sig = `${hwStatus.model}:${hue}:${sat}:${brightness}:${effect}:${keysPayload ? JSON.stringify(keysPayload) : ''}`;
+  const sig = `${hwStatus.model}:${hue}:${sat}:${brightness}:${effect}:${ambientOverrides ? JSON.stringify(ambientOverrides) : ''}:${keysPayload ? JSON.stringify(keysPayload) : ''}`;
   if (sig === lastLedSig) return;
   lastLedSig = sig;
-  const msg = { type: 'led', hue, sat, brightness, effect };
+  const msg = Object.assign({ type: 'led', hue, sat, brightness, effect }, ambientOverrides || {});
   if (keysPayload) msg.keys = keysPayload;
   sendToBridge(msg);
+}
+
+export function updatePadPanes(slots) {
+  if (!Array.isArray(slots)) return;
+  lastPaneSlots = slots.slice(0, 4).map(s => (s && typeof s === 'object' ? {
+    id: String(s.id || ''),
+    isMap: !!s.isMap,
+    isMain: !!s.isMain,
+  } : null)).filter(Boolean);
+  syncLed();
 }
 
 export function updatePadSessions(sessions, selectedEngine) {

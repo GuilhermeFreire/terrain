@@ -5716,6 +5716,7 @@ function layoutPanes(animate){
   if (trayList.length && !trayWas){ const k = $('#tray .tyk'); if (k) k.animate([{ opacity:0, transform:'translateY(6px)' }, { opacity:1, transform:'none' }], { duration:300, delay:200, fill:'backwards' }); }
   dock && D.animate([{ opacity:0 }, { opacity:1 }], { duration:300, delay:320, fill:'backwards' });
   applyPadNavFocus();
+  syncPadPanes(false);
 }
 // a scan line passes down a pane when it opens or its content changes
 function sweep(el, delay){
@@ -6032,7 +6033,12 @@ function connect(){
   });
   es.addEventListener('state', e => { document.body.classList.remove('offline'); apply(JSON.parse(e.data)); });
   es.addEventListener('notes_sync', e => { NOTES_SYNC = JSON.parse(e.data); renderNotesSync(); });
-  es.addEventListener('pad_state', e => { PAD_STATE = JSON.parse(e.data); renderPadPanel(); });
+  es.addEventListener('pad_state', e => {
+    const prevConn = !!(PAD_STATE && PAD_STATE.hardware && PAD_STATE.hardware.connected);
+    PAD_STATE = JSON.parse(e.data);
+    renderPadPanel();
+    if (PAD_STATE && PAD_STATE.hardware && PAD_STATE.hardware.connected && !prevConn) syncPadPanes(true);
+  });
   es.addEventListener('pad', e => { runPadAction(JSON.parse(e.data)); });
   es.addEventListener('gone', () => { toast('That session ended'); SID = ''; PID = 0; connect(); });
   es.onerror = () => document.body.classList.add('offline');
@@ -6087,6 +6093,24 @@ function visiblePaneSlots(){
     const rb = fixedRank[b] != null ? fixedRank[b] : 100 + dSeq0(b);
     return ra - rb;
   });
+}
+
+let lastPadPanesSig = '';
+function syncPadPanes(force){
+  if (!PAD_STATE || !PAD_STATE.hardware || !PAD_STATE.hardware.connected || !PAD_STATE.hardware.perKeyRgb) return;
+  const slots = visiblePaneSlots().slice(0, 4).map(id => ({
+    id,
+    isMap: id === 'map',
+    isMain: id === paneOrder[0],
+  }));
+  const sig = JSON.stringify(slots);
+  if (!force && sig === lastPadPanesSig) return;
+  lastPadPanesSig = sig;
+  fetch('/api/pad/panes', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', 'X-CUI-Token': TOKEN },
+    body: JSON.stringify({ slots }),
+  }).catch(() => {});
 }
 
 function padCommsIndices(){

@@ -1734,7 +1734,10 @@ window.addEventListener('blur', () => { clearTimeout(surfT); surfT = setTimeout(
 window.addEventListener('focus', () => {
   clearTimeout(surfT);
   if (surface !== 'console'){ surface = 'console'; renderSurf(); toast('Back in the console · replies use the stage again'); }
-  if (padPromptFocusUntil && Date.now() < padPromptFocusUntil){ padPromptFocusUntil = 0; padDoFocusPrompt(); }
+  if (padPromptFocusUntil && Date.now() < padPromptFocusUntil) padTryFocusPrompt(true);
+});
+document.addEventListener('visibilitychange', () => {
+  if (!document.hidden && padPromptFocusUntil && Date.now() < padPromptFocusUntil) padTryFocusPrompt(true);
 });
 
 /* =================== SESSIONS =================== */
@@ -6494,28 +6497,79 @@ function padJumpAlertOrLast(){
   }
 }
 
-function padDoFocusPrompt(){
+let padPromptTimers = [];
+let padPromptPulsed = false;
+
+function padClearPromptTimers(){
+  padPromptTimers.forEach(t => clearTimeout(t));
+  padPromptTimers = [];
+}
+
+function padDoFocusPrompt(allowPulse){
   closeSwapPop();
   closeTagPop();
   if ($('#newS').classList.contains('on')) closeNew();
   const inp = $('#inp');
-  if (!inp) return;
-  inp.focus();
+  if (!inp) return false;
+  try { window.focus(); } catch (e){}
+  try { inp.focus({ preventScroll: true }); } catch (e){ inp.focus(); }
   const n = inp.value.length;
-  inp.setSelectionRange(n, n);
-  const pr = $('#prompt');
-  if (pr){
-    pr.classList.remove('pad-pulse');
-    void pr.offsetWidth;
-    pr.classList.add('pad-pulse');
-    setTimeout(() => pr.classList.remove('pad-pulse'), 650);
+  try { inp.setSelectionRange(n, n); } catch (e){}
+  const focused = document.hasFocus() && document.activeElement === inp;
+  if (focused && allowPulse && !padPromptPulsed){
+    padPromptPulsed = true;
+    const pr = $('#prompt');
+    if (pr){
+      pr.classList.remove('pad-pulse');
+      void pr.offsetWidth;
+      pr.classList.add('pad-pulse');
+      setTimeout(() => pr.classList.remove('pad-pulse'), 650);
+    }
+  }
+  return focused;
+}
+
+function padTryFocusPrompt(fromActivate){
+  if (!padPromptFocusUntil || Date.now() >= padPromptFocusUntil){
+    padPromptFocusUntil = 0;
+    padClearPromptTimers();
+    return;
+  }
+  const ok = padDoFocusPrompt(true);
+  if (fromActivate){
+    // Chromium can restore previous/omnibox focus a tick after window.focus/tab switch;
+    // verify on the next animation frame and 60ms later, then stop.
+    requestAnimationFrame(() => {
+      if (!padPromptFocusUntil || Date.now() >= padPromptFocusUntil) return;
+      padDoFocusPrompt(true);
+    });
+    padPromptTimers.push(setTimeout(() => {
+      if (padPromptFocusUntil && Date.now() < padPromptFocusUntil) padDoFocusPrompt(true);
+      padPromptFocusUntil = 0;
+      padClearPromptTimers();
+    }, 70));
+  } else if (ok){
+    padPromptFocusUntil = 0;
+    padClearPromptTimers();
   }
 }
 
 function padFocusPrompt(){
+  padClearPromptTimers();
   padPromptFocusUntil = Date.now() + 2500;
-  padDoFocusPrompt();
-  setTimeout(() => { if (padPromptFocusUntil && Date.now() < padPromptFocusUntil) padDoFocusPrompt(); }, 150);
+  padPromptPulsed = false;
+  if (padDoFocusPrompt(true)){
+    // Already focused & active: confirm once on next frame and finish.
+    requestAnimationFrame(() => {
+      if (padPromptFocusUntil && Date.now() < padPromptFocusUntil) padDoFocusPrompt(true);
+      padPromptFocusUntil = 0;
+      padClearPromptTimers();
+    });
+    return;
+  }
+  for (const ms of [80, 180, 340, 550, 900]){
+    padPromptTimers.push(setTimeout(() => padTryFocusPrompt(false), ms));
+  }
 }
 
 function runPadAction(ev){
